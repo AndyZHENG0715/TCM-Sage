@@ -4,7 +4,7 @@ import { NoticeBanner } from "@/components/NoticeBanner";
 import { I18nProvider } from "@/i18n/context";
 
 export const metadata: Metadata = {
-  title: "TCM-Sage — classical texts, with sources",
+  title: "TCM-Sage — read the classical source",
   description: "A research prototype for exploring classical Chinese medicine texts, citations and recorded knowledge-graph relationships. Not medical advice.",
 };
 

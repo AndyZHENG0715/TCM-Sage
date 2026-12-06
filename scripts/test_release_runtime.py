@@ -99,23 +99,82 @@ class RuntimeTests(unittest.TestCase):
                     with self.assertRaises(runtime.RuntimeFailure):
                         runtime.verify_corpus_fingerprint(invalid)
 
-    def test_chat_is_fixed_free_openrouter_and_uses_only_its_key(self):
+    def test_guest_openrouter_uses_only_openrouter_key(self):
         os.environ.update(OPENROUTER_API_KEY="fake-chat-secret", SILICONFLOW_API_KEY="fake-retrieval-secret",
+                          GOOGLE_API_KEY="fake-google-secret",
                           LLM_PROVIDER="alibaba", LLM_MODEL="paid-model-ignored")
         opener = Mock()
         opener.open.return_value = io.BytesIO(b"{}")
         with patch.object(runtime.urllib.request, "build_opener", return_value=opener):
-            runtime._chat_request([{"role": "user", "content": "historical source"}], 9999, True).close()
+            runtime._chat_request([{"role": "user", "content": "guest"}], 32, model=runtime.GUEST_MODEL).close()
         request = opener.open.call_args.args[0]
         payload = json.loads(request.data)
         self.assertEqual(request.full_url, "https://openrouter.ai/api/v1/chat/completions")
         self.assertEqual(request.get_header("Authorization"), "Bearer fake-chat-secret")
         self.assertNotIn("fake-retrieval-secret", str(request.headers))
-        self.assertEqual(payload['model'], "nvidia/nemotron-3-ultra-550b-a55b:free")
-        self.assertEqual(payload['max_tokens'], 1536)
+        self.assertNotIn("fake-google-secret", str(request.headers))
+        self.assertEqual(payload['model'], "openrouter/free")
         self.assertEqual(payload['provider']['max_price'], {'prompt': 0, 'completion': 0})
-        self.assertNotIn('models', payload)
         self.assertFalse(payload['reasoning']['enabled'])
+
+    def test_coded_gemini_uses_only_google_key(self):
+        os.environ.update(OPENROUTER_API_KEY="fake-chat-secret", SILICONFLOW_API_KEY="fake-retrieval-secret",
+                          GOOGLE_API_KEY="fake-google-secret")
+        opener = Mock()
+        opener.open.return_value = io.BytesIO(b"{}")
+        with patch.object(runtime.urllib.request, "build_opener", return_value=opener):
+            runtime._chat_request([{"role": "system", "content": "sys"},
+                                   {"role": "user", "content": "historical source"}],
+                                  9999, model=runtime.CODED_MODEL, purpose="answer").close()
+        request = opener.open.call_args.args[0]
+        payload = json.loads(request.data)
+        self.assertTrue(request.full_url.startswith(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"))
+        self.assertEqual(request.get_header("X-goog-api-key"), "fake-google-secret")
+        self.assertNotIn("fake-chat-secret", str(request.headers))
+        self.assertNotIn("fake-retrieval-secret", str(request.headers))
+        self.assertEqual(payload["generationConfig"]["maxOutputTokens"], 8192)
+        self.assertEqual(payload["generationConfig"]["thinkingConfig"]["thinkingLevel"], "MEDIUM")
+        self.assertEqual(payload["systemInstruction"]["parts"][0]["text"], "sys")
+
+    def test_run_query_uses_selected_model_for_all_three_provider_calls(self):
+        row = self.row()
+        for label, selected in (("guest", runtime.GUEST_MODEL), ("coded", runtime.CODED_MODEL)):
+            with self.subTest(path=label):
+                seen = []
+
+                def chat(messages, output_tokens=128, *, model=runtime.GUEST_MODEL, purpose="classify"):
+                    seen.append(("chat", model, output_tokens, purpose))
+                    return "informational" if len(seen) == 1 else "SUPPORTED"
+
+                def stream(messages, *, model=runtime.GUEST_MODEL, purpose="answer"):
+                    seen.append(("stream", model, None, purpose))
+                    yield "historical answer [1]"
+
+                with patch.object(runtime, "corpus", return_value={row["id"]: row}), \
+                     patch.object(runtime, "retrieve", return_value=[self.retrieval_row(row)]), \
+                     patch.object(runtime, "chat", side_effect=chat), \
+                     patch.object(runtime, "chat_stream", side_effect=stream):
+                    result = list(runtime.run_query("historical question", model=selected))
+                self.assertEqual([entry[0] for entry in seen], ["chat", "stream", "chat"])
+                self.assertEqual({entry[1] for entry in seen}, {selected})
+                self.assertEqual([entry[3] for entry in seen], ["classify", "answer", "verify"])
+                self.assertEqual(result[-1]["citations"][0]["chunk_id"], row["id"])
+
+    def test_generation_failure_yields_retrieved_citations(self):
+        row = self.row()
+        with patch.object(runtime, "corpus", return_value={row["id"]: row}), \
+             patch.object(runtime, "retrieve", return_value=[self.retrieval_row(row)]), \
+             patch.object(runtime, "chat", return_value="informational"), \
+             patch.object(runtime, "chat_stream", side_effect=runtime.RuntimeFailure("interrupted")):
+            items = []
+            with self.assertRaises(runtime.RuntimeFailure):
+                for item in runtime.run_query("historical question", model=runtime.GUEST_MODEL):
+                    items.append(item)
+        metadata = [item for item in items if isinstance(item, dict)]
+        self.assertEqual(len(metadata), 1)
+        self.assertEqual(metadata[0]["citations"][0]["content"], row["content"])
+        self.assertEqual(metadata[0]["verification"]["status"], "UNAVAILABLE")
 
     def test_retrieval_uses_only_siliconflow_key(self):
         os.environ.update(SILICONFLOW_API_KEY="fake-retrieval-secret", OPENROUTER_API_KEY="fake-chat-secret")
@@ -128,12 +187,22 @@ class RuntimeTests(unittest.TestCase):
         os.environ['SILICONFLOW_API_KEY'] = 'fake-retrieval-secret'
         with patch.object(runtime.urllib.request, "build_opener") as opener:
             with self.assertRaises(runtime.RuntimeFailure):
-                runtime._chat_request([], 32)
+                runtime._chat_request([], 32, model=runtime.GUEST_MODEL)
         opener.assert_not_called()
         os.environ.clear()
         os.environ['OPENROUTER_API_KEY'] = 'fake-chat-secret'
-        with self.assertRaises(runtime.RuntimeFailure):
-            runtime.retrieval_client()
+        factory = Mock(side_effect=runtime.RuntimeFailure("Live research is unavailable; use a recorded example."))
+        with patch.dict(sys.modules, {'siliconflow_retrieval': SimpleNamespace(FreeRetrievalClient=factory)}):
+            with self.assertRaises(runtime.RuntimeFailure):
+                runtime.retrieval_client()
+        # Missing SiliconFlow key must not construct a retrieval client.
+        os.environ.clear()
+        runtime.retrieval_client.cache_clear()
+        factory = Mock(return_value=object())
+        with patch.dict(sys.modules, {'siliconflow_retrieval': SimpleNamespace(FreeRetrievalClient=factory)}):
+            with self.assertRaises(runtime.RuntimeFailure):
+                runtime.retrieval_client()
+        factory.assert_not_called()
 
     def test_chat_transport_failure_redacts_exception_and_has_no_retry(self):
         os.environ['OPENROUTER_API_KEY'] = 'fake-chat-secret'
@@ -345,6 +414,42 @@ class RuntimeTests(unittest.TestCase):
             result = runtime.retrieve('比较伤寒论与千金的文字')
         self.assertEqual({r['metadata']['book'] for r in result[:2]}, {'伤寒论', '备急千金要方'})
         self.assertEqual(client.embed.call_count, 1)
+
+    def test_gemini_chat_ignores_thought_parts(self):
+        os.environ['GOOGLE_API_KEY'] = 'fake-google-secret'
+        body = {
+            'candidates': [{
+                'finishReason': 'STOP',
+                'content': {'parts': [
+                    {'text': 'secret-thought', 'thought': True},
+                    {'text': 'informational'},
+                ]},
+            }]
+        }
+        with patch.object(runtime, '_chat_request', return_value=io.BytesIO(json.dumps(body).encode())):
+            self.assertEqual(runtime.chat([{'role': 'user', 'content': 'q'}], model=runtime.CODED_MODEL),
+                             'informational')
+
+    def test_gemini_stream_skips_thoughts_and_requires_text(self):
+        os.environ['GOOGLE_API_KEY'] = 'fake-google-secret'
+        wire = (
+            b'data: ' + json.dumps({
+                'candidates': [{'content': {'parts': [{'text': 'thinking', 'thought': True}]}}]
+            }).encode() + b'\n\n'
+            + b'data: ' + json.dumps({
+                'candidates': [{'content': {'parts': [{'text': 'answer [1]'}]}, 'finishReason': 'STOP'}]
+            }).encode() + b'\n\n'
+            + b'data: [DONE]\n\n'
+        )
+        with self.stream(wire):
+            self.assertEqual(list(runtime.chat_stream([], model=runtime.CODED_MODEL)), ['answer [1]'])
+
+    def test_missing_google_key_does_not_call_openrouter(self):
+        os.environ['OPENROUTER_API_KEY'] = 'fake-chat-secret'
+        with patch.object(runtime.urllib.request, 'build_opener') as opener:
+            with self.assertRaises(runtime.RuntimeFailure):
+                runtime._chat_request([{'role': 'user', 'content': 'q'}], 32, model=runtime.CODED_MODEL)
+        opener.assert_not_called()
 
 
 if __name__ == '__main__':

@@ -28,14 +28,20 @@
   },
   "chat": {
     "title": "TCM-Sage Research Assistant",
-    "welcomeTitle": "TCM-Sage Research Assistant",
-    "welcomeDescription": "Ask clinical questions, explore classic texts, and synthesize TCM knowledge with verifiable citations.",
-    "inputPlaceholder": "Ask a question about TCM…",
+    "welcomeTitle": "Open a classical inquiry",
+    "welcomeDescription": "Ask clinical questions, read verified passages from the classics, and follow citations back to the source text.",
+    "emptyEyebrow": "Reading room",
+    "inputPlaceholder": "Pose a question to the classics…",
     "disclaimer": "TCM-Sage can make mistakes. Verify important clinical information.",
     "newInvestigation": "New Investigation",
     "attachmentComingSoon": "Attachments coming soon",
     "copyResponse": "Copy response",
-    "helpful": "Helpful"
+    "helpful": "Helpful",
+    "streaming": "Consulting the classics…",
+    "starterLabel": "Begin with a classic case",
+    "followUpLabel": "Continue the inquiry",
+    "errorRetryHint": "Revise the question below, then send again.",
+    "composerHint": "Enter to send · Shift+Enter for a new line"
   },
   "citation": {
     "textSource": "Classic Text Source",
@@ -54,13 +60,16 @@
     "relevance": "Relevance",
     "ocrWarning": "Possible OCR/source artifact detected in this passage: ",
     "citations": "Citations",
-    "sources": "Sources:"
+    "sources": "Sources:",
+    "recordedScore": "Recorded source · no live relevance score",
+    "scoreDisclaimer": "not a confidence probability"
   },
   "verification": {
     "informational": "INFORMATIONAL",
     "clinicalContext": "CLINICAL CONTEXT",
     "supported": "Verified against sources",
-    "unsupported": "May contain unsupported claims"
+    "unsupported": "May contain unsupported claims",
+    "unavailable": "Verification unavailable"
   },
   "arena": {
     "title": "TCM Arena",

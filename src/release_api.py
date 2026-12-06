@@ -94,15 +94,35 @@ def health():
             'live_enabled': os.getenv('LIVE_ENABLED', '0') == '1'}
 
 
+def _authorization(request: Request):
+    value = request.headers.get('authorization')
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
 @app.get('/config')
 def config(request: Request):
     public_read(request)
-    return {'provider': 'openrouter', 'model': runtime.CHAT_MODEL,
+    live_gate = gate()
+    gemini_ready = live_gate.gemini_spend_ready()
+    return {'provider': 'google' if gemini_ready else 'openrouter',
+            'model': runtime.CODED_MODEL if gemini_ready else runtime.GUEST_MODEL,
+            'guest_provider': 'openrouter', 'guest_model': runtime.GUEST_MODEL,
+            'coded_provider': 'google', 'coded_model': runtime.CODED_MODEL,
+            'coded_fallback_provider': 'openrouter', 'coded_fallback_model': runtime.GUEST_MODEL,
+            'gemini_spend_ready': gemini_ready,
+            'gemini_ledger_backend': live_gate.durable_gemini_backend(),
             'informational_temperature': 0, 'prescriptive_temperature': 0,
-            'classifier_follow_main': True, 'classifier_provider': 'openrouter', 'classifier_model': runtime.CHAT_MODEL,
-            'verifier_follow_main': True, 'verifier_provider': 'openrouter', 'verifier_model': runtime.CHAT_MODEL,
+            'classifier_follow_main': True,
+            'classifier_provider': 'google', 'classifier_model': runtime.CODED_MODEL,
+            'verifier_follow_main': True,
+            'verifier_provider': 'google', 'verifier_model': runtime.CODED_MODEL,
             'retrieval_k': 6, 'hybrid_enabled': False, 'hybrid_available': True, 'graph_depth': 1,
-            'graph_max_results': 30, 'research_only': True}
+            'graph_max_results': 30, 'research_only': True,
+            'guest_access': True, 'upstream_calls_per_query': 3,
+            'gemini_query_reserve_usd_nanos': live_gate.query_reserve_nanos()}
 
 
 @app.post('/query')
@@ -111,11 +131,13 @@ def query(body: Query, request: Request):
         raise HTTPException(400, 'Question cannot be empty')
     if body.settings:
         raise HTTPException(400, 'Public provider and retrieval settings are fixed')
-    lease = gate().acquire(request.headers.get('authorization'), client_ip(request))
+    authorization = _authorization(request)
+    admission = gate().acquire(authorization, client_ip(request))
+    lease = admission.lease
 
     def stream():
         try:
-            for item in runtime.run_query(body.question):
+            for item in runtime.run_query(body.question, model=admission.model):
                 if isinstance(item, dict):
                     yield 'event: metadata\ndata: ' + json.dumps(item, ensure_ascii=False) + '\n\n'
                 else:

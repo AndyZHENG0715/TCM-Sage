@@ -3,10 +3,10 @@
 import { useCallback, useRef, useState } from "react";
 import { Citation, CitationBounds, Message, Settings, Verification } from "@/lib/types";
 import { streamQuery } from "@/lib/api";
-import { getLiveAccessCode, PRESENTATION_MODE } from "@/lib/showcase";
+import { PRESENTATION_MODE } from "@/lib/showcase";
 
 // The public release backend fixes its settings, accepts at most six history
-// turns and needs the project access code.
+// turns per request.
 const PUBLIC_HISTORY_LIMIT = 6;
 
 function friendlyError(error: unknown, chinese: boolean) {
@@ -15,7 +15,7 @@ function friendlyError(error: unknown, chinese: boolean) {
         return chinese ? "访问码无效。请检查后重试。" : "That access code was not accepted. Check it and try again.";
     }
     if (status === "429") {
-        return chinese ? "今天的免费额度已用完或有人正在提问，请稍后再试。" : "The free quota is used up or another question is running. Please try again later.";
+        return chinese ? "今天的免费额度已用完或有人正在提问，可稍后重试、输入项目访问码或查看预录案例。" : "The free quota is used up or another question is running. Try later, enter a project code, or open a recorded example.";
     }
     return chinese ? "实时服务暂不可用，请稍后再试。" : "The live service is unavailable. Please try again later.";
 }
@@ -45,11 +45,6 @@ export function useChat(settings: Settings, chinese = false) {
     const sendMessage = useCallback(
         async (content: string) => {
             if (!content.trim() || isStreaming) {
-                return;
-            }
-
-            if (!PRESENTATION_MODE && !getLiveAccessCode()) {
-                setError(chinese ? "请先在顶部输入项目访问码，再提问。" : "Enter the project access code at the top before asking.");
                 return;
             }
 
@@ -115,12 +110,29 @@ export function useChat(settings: Settings, chinese = false) {
                         continue;
                     }
 
-                    setError(event.message || "The response stream reported an error.");
-                    fullContent += `\n\n[Error: ${event.message}]`;
+                    const streamError = event.message || "The response stream reported an error.";
+                    setError(
+                        citations.length
+                            ? (chinese
+                                ? "回答生成中断；下方仍保留检索到的古籍原文。"
+                                : "Answer generation was interrupted; retrieved classical excerpts remain below.")
+                            : streamError
+                    );
+                    if (!fullContent.trim() && citations.length) {
+                        fullContent = chinese
+                            ? "回答生成中断。可先查看下方检索到的古籍原文，再重试或选择预录示例。"
+                            : "Answer generation was interrupted. Inspect the retrieved classical excerpts below, then retry or open a recorded example.";
+                    } else {
+                        fullContent += `\n\n[Error: ${streamError}]`;
+                    }
                     setMessages((prev) =>
                         updateLastAssistantMessage(prev, (message) => ({
                             ...message,
                             content: fullContent,
+                            citations,
+                            citationBounds,
+                            severity,
+                            verification,
                         }))
                     );
                 }

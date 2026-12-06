@@ -28,14 +28,20 @@
   },
   "chat": {
     "title": "TCM-Sage 研究助手",
-    "welcomeTitle": "TCM-Sage 研究助手",
-    "welcomeDescription": "提出臨床問題，探索經典文獻，綜合中醫知識，提供可驗證的引文。",
-    "inputPlaceholder": "輸入你的中醫問題…",
+    "welcomeTitle": "開啟一次經典研讀",
+    "welcomeDescription": "提出臨床問題，對照可驗證的古籍原文，循引用回到出處。",
+    "emptyEyebrow": "研讀室",
+    "inputPlaceholder": "向經典提出你的問題…",
     "disclaimer": "TCM-Sage 可能出錯，請核實重要的臨床資訊。",
     "newInvestigation": "新研究",
     "attachmentComingSoon": "附件功能即將上線",
     "copyResponse": "複製回答",
-    "helpful": "有幫助"
+    "helpful": "有幫助",
+    "streaming": "正在檢索經典…",
+    "starterLabel": "從經典案例開始",
+    "followUpLabel": "繼續追問",
+    "errorRetryHint": "可在下方修改問題後再次傳送。",
+    "composerHint": "Enter 傳送 · Shift+Enter 換行"
   },
   "citation": {
     "textSource": "經典文獻來源",
@@ -54,13 +60,16 @@
     "relevance": "相關度",
     "ocrWarning": "此段落檢測到可能的 OCR/來源偽影：",
     "citations": "引用來源",
-    "sources": "來源："
+    "sources": "來源：",
+    "recordedScore": "已記錄來源 · 無即時相關度分數",
+    "scoreDisclaimer": "非置信機率"
   },
   "verification": {
     "informational": "知識性問題",
     "clinicalContext": "臨床場景",
     "supported": "已驗證引用來源",
-    "unsupported": "可能包含未支援的論述"
+    "unsupported": "可能包含未支援的論述",
+    "unavailable": "驗證暫不可用"
   },
   "arena": {
     "title": "TCM 競技場",

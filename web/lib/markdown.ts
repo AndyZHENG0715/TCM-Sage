@@ -84,8 +84,9 @@ export function createMarkdownComponents(
                     return createElement(
                         "button",
                         {
+                            type: "button",
                             onClick: () => onCitationClick?.(citation),
-                            className: "inline-flex items-center justify-center mx-1 px-1.5 py-0.5 text-xs font-sans font-bold text-primary bg-primary/10 rounded-full hover:bg-primary/20 transition-colors cursor-pointer align-super",
+                            className: "chat-cite-mark",
                         },
                         citationNumber
                     );
@@ -97,7 +98,7 @@ export function createMarkdownComponents(
             return createElement(
                 "code",
                 {
-                    className: "bg-black/5 px-1.5 py-0.5 rounded text-sm font-mono",
+                    className: "bg-black/5 px-1.5 py-0.5 text-sm font-mono",
                     ...props,
                 },
                 children

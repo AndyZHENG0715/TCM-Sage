@@ -1,6 +1,6 @@
 # Public release operations
 
-Goal: a public HTTPS replay with code-restricted live research, original citations and graph navigation. Acceptance means replay/source/graph routes work, unauthorized inference is denied before provider calls, and authorized live output completes with valid source IDs. Free hosts and model quotas can interrupt availability.
+Goal: a public HTTPS replay with optional guest live research via OpenRouter `openrouter/free`, optional code-gated Gemini (`gemini-4-hydrogen`) research bounded by a durable USD ledger (Turso on Render Free, or local durable SQLite), original citations and graph navigation. Acceptance means replay/source/graph routes work, invalid access codes are denied before provider calls, guest free-router and coded Gemini quotas stay correctly isolated, coded traffic falls back to the free router when Gemini spend is unsafe, exhausted, or the durable ledger is unavailable/ambiguous, and live output completes with valid source IDs or retrieved-excerpt fallback. Free hosts and model quotas can interrupt availability.
 
 ## Current deployment
 
@@ -10,11 +10,46 @@ Goal: a public HTTPS replay with code-restricted live research, original citatio
 
 ## Live controls
 
-Backend environment requires `SILICONFLOW_API_KEY`, `OPENROUTER_API_KEY`, `BGE_INDEX_PATH=vectorstore/release-bge`, `LIVE_ENABLED=1` and `LIVE_ACCESS_CODE_HASH` (SHA256 of the access code). Fixed IDs are `BAAI/bge-m3`, `BAAI/bge-reranker-v2-m3`, `nvidia/nemotron-3-ultra-550b-a55b:free`. OpenRouter request provider price ceilings are zero; no paid fallback or public model override exists.
+Backend environment:
 
-Initial configured limits: one global concurrent query,2queries/minute per code/IP,10per code/IP/day,20global/day,100global/month. Admission is charged before provider calls, including failed calls. Counters persist only while the same SQLite ledger survives. Render Free replacement instances can reset it; these are not durable account-wide budgets. Unrestricted access or paid models require a durable external ledger first. Direct client IP is used rather than trusting arbitrary forwarded headers; a shared gateway may make IP limits more conservative.
+| Variable | Purpose |
+| --- | --- |
+| `SILICONFLOW_API_KEY` | Embeddings/rerank |
+| `OPENROUTER_API_KEY` | Guest + coded free-router fallback |
+| `GOOGLE_API_KEY` | Coded Gemini path |
+| `BGE_INDEX_PATH` | `vectorstore/release-bge` |
+| `LIVE_ENABLED` | `1` to admit live queries |
+| `LIVE_ACCESS_CODE_HASH` | SHA-256 of the access code |
+| `GOOGLE_GRANT_CYCLE_ID` | Local budget window id for the claimed Pro credit grant |
+| `GOOGLE_BUDGET_USD_CENTS` | TCM-Sage USD ceiling in cents for that grant cycle |
+| `TURSO_DATABASE_URL` | Turso/libSQL URL (`libsql://…` / `https://…`) for durable Gemini USD reservations |
+| `TURSO_AUTH_TOKEN` | Turso DB auth token |
+| `TURSO_TIMEOUT_SECONDS` | Optional Turso HTTP timeout seconds (default `3`) |
+| `RELEASE_LEDGER_PATH` | Local SQLite admissions/rate limits (and Gemini only without Turso + durable flag) |
+| `RELEASE_LEDGER_DURABLE` | `1` only when the local SQLite path is on persistent storage (alternative to Turso) |
+| `RELEASE_*` | Optional tighter count caps |
+| `ALLOWED_ORIGINS` | CORS allowlist |
 
-To stop new live admission, set `LIVE_ENABLED=0` in Render and apply the environment deployment. Existing streams may finish. Removing either provider key also fails inference closed. Rotate a leaked tester code by replacing `LIVE_ACCESS_CODE_HASH` and privately distributing the new code. Never disable TLS or remove the gate to troubleshoot availability.
+Fixed IDs: retrieval `BAAI/bge-m3` + `BAAI/bge-reranker-v2-m3`; guest chat `openrouter/free`; coded chat `gemini-4-hydrogen`. OpenRouter request provider price ceilings remain zero. Gemini paid-tier rates used for reservations (2026-12-06): input **US$1.50 / 1M**, output including thinking **US$7.50 / 1M** ([pricing](https://aistudio.google.com/docs/pricing), [model](https://aistudio.google.com/docs/models/gemini-4-hydrogen), [thinking](https://aistudio.google.com/docs/thinking)).
+
+### Two-tier admission
+
+- Guests: separate `guest_ip_day` (default 5) and `guest_calls_day` (default 500 upstream OpenRouter calls, reserved at 3 calls per admitted question).
+- Valid codes: when a durable Gemini backend is ready (`TURSO_DATABASE_URL`+`TURSO_AUTH_TOKEN`, or `RELEASE_LEDGER_DURABLE=1`), plus `GOOGLE_GRANT_CYCLE_ID`, `GOOGLE_BUDGET_USD_CENTS>0`, and `GOOGLE_API_KEY`, admit Gemini and atomically reserve a conservative nano-USD worst-case for classify+answer+verify (including thinking headroom). Reservations are never refunded.
+- If Gemini is not safely configured, the grant-cycle budget is exhausted, or Turso is unavailable/ambiguous, valid codes fall back to `openrouter/free` and consume the shared free-router call budget. Invalid codes still return 401.
+- Coded count ceilings ignore pure guest admissions. Shared `global_concurrent` still applies across guest and coded traffic.
+
+### Durability and shared billing
+
+Render Free filesystems are ephemeral. **Preferred:** store Gemini USD reservations in Turso Free over HTTPS using the official SQL-over-HTTP pipeline ([HTTP reference](https://docs.turso.tech/sdk/http/reference), [libSQL](https://docs.turso.tech/libsql)). Local SQLite at `RELEASE_LEDGER_PATH` still holds admission/rate-limit counts and may reset on instance replacement; that does not re-open the Gemini ceiling when Turso is configured.
+
+**Do not set `RELEASE_LEDGER_DURABLE=1` on ephemeral storage.** That flag is only for hosts with a persistent local SQLite volume when Turso is not used. Without Turso or a durable local ledger, coded users automatically stay on the free-router fallback.
+
+The ledger cannot see other projects on the same Google Cloud billing account. Google AI Pro promotional credits are drawn before prepaid balance once billing is linked ([plan credits](https://aistudio.google.com/learn/use-google-ai-plan-credits-in-ai-studio)). Set `GOOGLE_BUDGET_USD_CENTS` to the share allocated to TCM-Sage for the current `GOOGLE_GRANT_CYCLE_ID`, and rotate the cycle id when a new monthly grant should start a fresh local budget.
+
+### Stop / rotate
+
+To stop new live admission, set `LIVE_ENABLED=0` in Render and apply the environment deployment. Existing streams may finish. Removing provider keys fails the corresponding inference path closed. Rotate a leaked tester code by replacing `LIVE_ACCESS_CODE_HASH` and privately distributing the new code. Never disable TLS or remove the gate to troubleshoot availability.
 
 ## Index portability
 
@@ -23,3 +58,11 @@ The committed portable artifact has12204float32vectors (1024dimensions), origina
 ## Expected limitations
 
 Render Free sleeps after inactivity; first live requests can take50seconds or more. Frontend proxy allows240seconds; provider/stream limits are shorter and failures show a safe message. Replay stays independent. A verifier badge is fallible source-faithfulness feedback, not clinical validation. Six selected sources may contain contraindications and historical dosage language; preserve negation and inspect originals. Use only non-identifying historical research questions. See RELEASE_VERIFICATION.md for observed tests and remaining checks.
+
+## Deploy steps for two-tier Gemini (when authorized)
+
+1. Restore/build from the intended release branch; keep Vercel free of provider secrets.
+2. Create a Turso Free database + DB token. Put `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` only in Render secrets (not chat, git, or Vercel).
+3. Set `LIVE_ENABLED=0` while configuring secrets: `SILICONFLOW_API_KEY`, `OPENROUTER_API_KEY`, `GOOGLE_API_KEY`, `LIVE_ACCESS_CODE_HASH`, `BGE_INDEX_PATH`, `GOOGLE_GRANT_CYCLE_ID`, `GOOGLE_BUDGET_USD_CENTS`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, optional `TURSO_TIMEOUT_SECONDS`, `RELEASE_LEDGER_PATH` (ephemeral OK for admissions), `ALLOWED_ORIGINS`. Leave `RELEASE_LEDGER_DURABLE` unset on Render Free.
+4. Apply env, confirm `/health` and `/config` (`coded_model=gemini-4-hydrogen`, `guest_model=openrouter/free`, `gemini_spend_ready` true, `gemini_ledger_backend`=`turso`).
+5. Set `LIVE_ENABLED=1`. Verify: guest question → free router; valid code → Gemini; exhausted budget → free-router fallback; Turso down/timeout → free-router fallback; invalid code → 401; replay still works with live off.

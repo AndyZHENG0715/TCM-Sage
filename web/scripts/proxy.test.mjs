@@ -34,6 +34,15 @@ test("proxy preserves incremental SSE, authorization and bounded configuration",
   assert.equal((await reader.read()).done, true);
   assert.equal(response.headers.get("cache-control"), "no-store");
 });
+test("proxy does not invent an authorization header for guests", async () => {
+  const app = loadProxy(async (_url, init) => {
+    assert.equal(init.headers.get("authorization"), null);
+    return new Response("ok", { headers: { "content-type": "text/plain" } });
+  });
+  const guest = { method: "POST", headers: new Headers({ host: "frontend.example" }), signal: new AbortController().signal, body: null, nextUrl: { search: "" } };
+  const response = await app.POST(guest, params);
+  assert.equal(response.status, 200);
+});
 test("proxy sanitizes fetch errors and reports timeout without leaking upstream details", async () => {
   const app = loadProxy(async () => { throw new Error("https://private-backend.example secret"); });
   const response = await app.POST(request(), params);

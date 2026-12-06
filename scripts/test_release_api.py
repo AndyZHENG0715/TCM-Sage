@@ -16,7 +16,7 @@ with patch.dict(os.environ, {}, clear=True), patch('dotenv.load_dotenv', return_
     blocked_dotenv.assert_called_once()
 
 from fastapi.testclient import TestClient
-from release_limits import GateError
+from release_limits import Admission, GateError
 
 
 class FakeLease:
@@ -35,14 +35,20 @@ class ReleaseApiTests(unittest.TestCase):
         self.env = patch.dict(os.environ, {'LIVE_ENABLED': '1'}, clear=True)
         self.env.start()
         self.lease = FakeLease()
+        self.route = ('google', 'gemini-4-hydrogen', 119_808_000)
         self.gate = Mock()
         self.gate.acquire.side_effect = self.acquire
+        self.gate.gemini_spend_ready.return_value = True
+        self.gate.durable_gemini_backend.return_value = 'turso'
+        self.gate.query_reserve_nanos.return_value = 119_808_000
         self.gate_patch = patch.object(api, 'gate', return_value=self.gate)
         self.gate_patch.start()
-        model = api.runtime.CHAT_MODEL
         self.runtime_patch = patch.object(api, 'runtime')
         self.runtime = self.runtime_patch.start()
-        self.runtime.CHAT_MODEL = model
+        self.runtime.CODED_MODEL = 'gemini-4-hydrogen'
+        self.runtime.CHAT_MODEL = 'gemini-4-hydrogen'
+        self.runtime.GUEST_MODEL = 'openrouter/free'
+        self.runtime.MAX_QUESTION_CHARS = 1000
         self.runtime.run_query.return_value = iter(['answer [1]', {'type': 'metadata', 'citations': []}])
         self.client = TestClient(api.app, raise_server_exceptions=False)
 
@@ -55,20 +61,49 @@ class ReleaseApiTests(unittest.TestCase):
     def acquire(self, authorization, client_ip):
         if os.environ.get('LIVE_ENABLED') != '1':
             raise GateError(503, 'Live access is disabled')
-        if authorization != 'Bearer synthetic-access-code':
+        if authorization not in (None, 'Bearer synthetic-access-code'):
             raise GateError(401, 'Valid live access code required')
-        return self.lease
+        if authorization is None:
+            return Admission(self.lease, 'openrouter', 'openrouter/free', 0)
+        provider, model, reserved = self.route
+        return Admission(self.lease, provider, model, reserved)
 
     def post(self, body=None, **kwargs):
         return self.client.post('/query', json=body or {'question': 'historical text question'},
                                 headers={'Authorization': 'Bearer synthetic-access-code'}, **kwargs)
 
     def test_missing_and_invalid_code_never_start_runtime(self):
-        for headers in ({}, {'Authorization': 'Bearer wrong'}):
+        for headers in ({'Authorization': 'Bearer wrong'},):
             response = self.client.post('/query', json={'question': 'historical text question'}, headers=headers)
             self.assertEqual(response.status_code, 401)
         self.runtime.run_query.assert_not_called()
         self.assertFalse(self.lease.released)
+
+    def test_guest_uses_free_router(self):
+        response = self.client.post("/query", json={"question": "historical question"})
+        self.assertEqual(response.status_code, 200)
+        self.runtime.run_query.assert_called_once_with("historical question", model="openrouter/free")
+        self.gate.acquire.assert_called_once_with(None, "testclient")
+
+    def test_blank_authorization_is_guest(self):
+        response = self.client.post("/query", json={"question": "historical question"},
+                                    headers={"Authorization": "   "})
+        self.assertEqual(response.status_code, 200)
+        self.runtime.run_query.assert_called_once_with("historical question", model="openrouter/free")
+        self.gate.acquire.assert_called_once_with(None, "testclient")
+
+    def test_coded_uses_gemini_when_admitted(self):
+        response = self.post({"question": "coded historical question"})
+        self.assertEqual(response.status_code, 200)
+        self.runtime.run_query.assert_called_once_with(
+            "coded historical question", model="gemini-4-hydrogen")
+
+    def test_coded_fallback_uses_free_router(self):
+        self.route = ('openrouter', 'openrouter/free', 0)
+        response = self.post({"question": "fallback historical question"})
+        self.assertEqual(response.status_code, 200)
+        self.runtime.run_query.assert_called_once_with(
+            "fallback historical question", model="openrouter/free")
 
     def test_live_off_never_starts_runtime(self):
         os.environ['LIVE_ENABLED'] = '0'
@@ -109,7 +144,7 @@ class ReleaseApiTests(unittest.TestCase):
         self.assertEqual(self.lease.physical_releases, 1)
 
     def test_provider_error_redacted_and_releases_lease(self):
-        def broken(question):
+        def broken(question, **kwargs):
             yield 'partial'
             raise RuntimeError('sensitive-provider-payload fake-secret')
         self.runtime.run_query.side_effect = broken
@@ -141,6 +176,17 @@ class ReleaseApiTests(unittest.TestCase):
         self.assertEqual(self.gate.check_read.call_count, 4)
         self.gate.acquire.assert_not_called()
         self.runtime.run_query.assert_not_called()
+
+    def test_config_advertises_two_tier_routing(self):
+        response = self.client.get('/config')
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload['guest_model'], 'openrouter/free')
+        self.assertEqual(payload['coded_model'], 'gemini-4-hydrogen')
+        self.assertEqual(payload['coded_provider'], 'google')
+        self.assertEqual(payload['coded_fallback_model'], 'openrouter/free')
+        self.assertTrue(payload['gemini_spend_ready'])
+        self.assertEqual(payload['gemini_ledger_backend'], 'turso')
 
     def test_denied_read_does_not_load_source_graph_or_book(self):
         self.gate.check_read.side_effect = GateError(429, 'Request rate limit reached', 60)

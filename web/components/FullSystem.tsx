@@ -58,9 +58,9 @@ function areSessionsEquivalent(current: ChatSession | null, draft: ChatSession) 
     );
 }
 
-// The original FYP research interface. In the public release the backend
-// requires a project access code, so the code bar is shown unless the build
-// runs in presentation mode against a local backend.
+// The original FYP research interface. Guests may ask without a code via
+// openrouter/free; an optional project code selects the fixed Nemotron free
+// path. The code bar stays visible unless presentation mode is enabled.
 export function FullSystem() {
     const { t, locale } = useI18n();
     const chinese = locale !== "en";
@@ -152,7 +152,9 @@ export function FullSystem() {
         return (
             <div className="flex items-center justify-center h-screen bg-background-dark text-parchment">
                 <div className="animate-pulse flex flex-col items-center">
-                    <div className="w-12 h-12 bg-primary/20 rounded-full mb-4" />
+                    <div className="mb-4 flex h-12 w-12 items-center justify-center border border-primary/35 bg-study font-serif text-lg text-primary">
+                        經
+                    </div>
                     {t.common.loading}
                 </div>
             </div>
@@ -164,7 +166,7 @@ export function FullSystem() {
             {!PRESENTATION_MODE && (
                 <div className="shrink-0 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-white/10 bg-sidebar-dark px-4 py-2 text-xs text-parchment/70">
                     <Link href="/" className="text-primary hover:underline">← {chinese ? "回到示例" : "Back to the showcase"}</Link>
-                    <span>{chinese ? "完整研究系统（FYP 原界面）。实时提问需要项目访问码。" : "Full research system (original FYP interface). Live questions need a project access code."}</span>
+                    <span>{chinese ? "完整研究系统（FYP 原界面）。可直接免费提问，项目访问码选填。" : "Full research system (original FYP interface). Ask for free. Project access code optional."}</span>
                     <input
                         value={accessCode}
                         onChange={(event) => { setAccessCode(event.target.value); setLiveAccessCode(event.target.value); }}
@@ -173,7 +175,7 @@ export function FullSystem() {
                         maxLength={256}
                         placeholder={chinese ? "项目访问码" : "Project access code"}
                         aria-label="Project access code"
-                        className="w-48 rounded-md border border-white/15 bg-background-dark px-2 py-1 text-parchment"
+                        className="w-48 rounded-none border border-white/15 bg-background-dark px-2 py-1 text-parchment"
                     />
                 </div>
             )}
@@ -196,20 +198,27 @@ export function FullSystem() {
                         title={currentTitle}
                         onSend={sendMessage}
                         onCitationClick={setActiveCitation}
+                        error={chatError}
                     />
                 </ErrorBoundary>
-                {chatError ? (
-                    <div className="border-t border-primary/20 bg-background-dark px-4 py-2 text-sm text-primary">
-                        {chatError}
-                    </div>
-                ) : null}
             </main>
 
-            <CitationPanel
-                key={getCitationPanelKey(activeCitation)}
-                citation={activeCitation}
-                onClose={() => setActiveCitation(null)}
-            />
+            {activeCitation ? (
+                <div className="contents lg:relative lg:block lg:h-full lg:w-[28rem] lg:shrink-0">
+                    <div
+                        className="fixed inset-0 z-40 bg-black/45 lg:hidden"
+                        onClick={() => setActiveCitation(null)}
+                        aria-hidden
+                    />
+                    <div className="chat-citation-dock fixed inset-y-0 right-0 z-50 w-full max-w-md shadow-2xl lg:static lg:h-full lg:max-w-none lg:shadow-none">
+                        <CitationPanel
+                            key={getCitationPanelKey(activeCitation)}
+                            citation={activeCitation}
+                            onClose={() => setActiveCitation(null)}
+                        />
+                    </div>
+                </div>
+            ) : null}
 
             {isSettingsOpen && (
                 <SettingsModal

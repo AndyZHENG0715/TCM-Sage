@@ -94,8 +94,8 @@ export function Sidebar({
             <div className="flex items-center justify-between p-4">
                 {!collapsed && (
                     <div className="flex items-center gap-2">
-                        <div className="flex h-8 w-8 items-center justify-center rounded bg-gradient-to-br from-primary to-primary-dark/50 font-bold text-background-dark">
-                            S
+                        <div className="flex h-8 w-8 items-center justify-center rounded-sm border border-primary/40 bg-study font-serif text-sm font-bold text-primary">
+                            經
                         </div>
                         <h1 className="font-serif text-lg font-bold tracking-wide text-parchment">{t.common.appName}</h1>
                     </div>
@@ -103,7 +103,7 @@ export function Sidebar({
                 <button
                     type="button"
                     onClick={() => setCollapsed(!collapsed)}
-                    className="min-h-11 min-w-11 rounded-lg p-2.5 text-gray-400 transition-colors hover:bg-white/5 hover:text-parchment"
+                    className="min-h-11 min-w-11 rounded-sm p-2.5 text-gray-400 transition-colors hover:bg-white/5 hover:text-parchment"
                     aria-label={collapsed ? t.common.confirm : t.common.close}
                 >
                     {collapsed ? <PanelLeftOpen size={20} /> : <PanelLeftClose size={20} />}
@@ -115,14 +115,11 @@ export function Sidebar({
                     type="button"
                     onClick={onNewChat}
                     className={cn(
-                        "flex min-h-11 w-full items-center gap-3 rounded-lg border border-primary/20 p-3 transition-all hover:bg-white/5 group",
+                        "flex min-h-11 w-full items-center gap-3 rounded-sm border border-primary/25 bg-study/40 p-3 transition-all hover:border-primary/45 hover:bg-primary/10 group",
                         collapsed && "justify-center"
                     )}
                 >
-                    <MessageSquarePlus
-                        size={20}
-                        className="text-primary transition-all group-hover:drop-shadow-[0_0_8px_rgba(25,230,212,0.5)]"
-                    />
+                    <MessageSquarePlus size={20} className="text-primary" />
                     {!collapsed && <span className="font-sans text-sm font-medium text-parchment">{t.sidebar.newChat}</span>}
                 </button>
             </div>
@@ -131,21 +128,21 @@ export function Sidebar({
                 <Link
                     href="/arena"
                     className={cn(
-                        "flex min-h-11 w-full items-center gap-3 rounded-lg border border-primary/20 p-3 transition-all hover:bg-white/5 group",
+                        "flex min-h-11 w-full items-center gap-3 rounded-sm border border-white/10 p-3 transition-all hover:border-primary/30 hover:bg-white/5 group",
                         collapsed && "justify-center"
                     )}
                 >
-                    <Swords size={20} className="text-primary transition-all group-hover:drop-shadow-[0_0_8px_rgba(25,230,212,0.5)]" />
+                    <Swords size={20} className="text-primary" />
                     {!collapsed && <span className="font-sans text-sm font-medium text-parchment">{t.sidebar.arena}</span>}
                 </Link>
                 <Link
                     href="/arena/stats"
                     className={cn(
-                        "flex min-h-11 w-full items-center gap-3 rounded-lg border border-primary/20 p-3 transition-all hover:bg-white/5 group",
+                        "flex min-h-11 w-full items-center gap-3 rounded-sm border border-white/10 p-3 transition-all hover:border-primary/30 hover:bg-white/5 group",
                         collapsed && "justify-center"
                     )}
                 >
-                    <BarChart3 size={20} className="text-primary transition-all group-hover:drop-shadow-[0_0_8px_rgba(25,230,212,0.5)]" />
+                    <BarChart3 size={20} className="text-primary" />
                     {!collapsed && <span className="font-sans text-sm font-medium text-parchment">{t.sidebar.arenaStats}</span>}
                 </Link>
                 <a
@@ -153,11 +150,11 @@ export function Sidebar({
                     target="_blank"
                     rel="noopener noreferrer"
                     className={cn(
-                        "flex min-h-11 w-full items-center gap-3 rounded-lg border border-primary/20 p-3 transition-all hover:bg-white/5 group",
+                        "flex min-h-11 w-full items-center gap-3 rounded-sm border border-white/10 p-3 transition-all hover:border-primary/30 hover:bg-white/5 group",
                         collapsed && "justify-center"
                     )}
                 >
-                    <ExternalLink size={20} className="text-primary transition-all group-hover:drop-shadow-[0_0_8px_rgba(25,230,212,0.5)]" />
+                    <ExternalLink size={20} className="text-primary" />
                     {!collapsed && <span className="font-sans text-sm font-medium text-parchment">{t.sidebar.feedback}</span>}
                 </a>
             </div>
@@ -170,7 +167,7 @@ export function Sidebar({
                             type="button"
                             onClick={() => onSelectSession(session)}
                             className={cn(
-                                "relative flex min-h-11 w-full justify-center rounded-lg p-2 transition-colors hover:bg-white/5 group",
+                                "relative flex min-h-11 w-full justify-center rounded-sm p-2 transition-colors hover:bg-white/5 group",
                                 currentSessionId === session.id && "bg-white/10 text-primary"
                             )}
                             title={session.title || t.sidebar.newChat}
@@ -193,7 +190,7 @@ export function Sidebar({
                                         <div
                                             key={session.id}
                                             className={cn(
-                                                "group flex items-center gap-2 rounded-lg transition-colors",
+                                                "group flex items-center gap-2 rounded-sm transition-colors",
                                                 currentSessionId === session.id
                                                     ? "bg-white/10 text-parchment"
                                                     : "text-gray-400 hover:bg-white/5 hover:text-parchment"
@@ -233,24 +230,24 @@ export function Sidebar({
                     type="button"
                     onClick={toggleLocale}
                     className={cn(
-                        "flex min-h-11 items-center rounded-full border border-primary/20 bg-primary/10 text-primary transition-colors hover:bg-primary/15",
+                        "flex min-h-11 items-center rounded-sm border border-primary/20 bg-primary/10 text-primary transition-colors hover:bg-primary/15",
                         collapsed ? "justify-center px-0" : "justify-between px-3 py-2"
                     )}
                     aria-label={localeToggle.ariaLabel}
                 >
                     {!collapsed && <span className="text-xs uppercase tracking-[0.2em] text-parchment/70">简→繁→EN→简</span>}
-                    <span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
+                    <span className="rounded-sm bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
                         {localeToggle.label}
                     </span>
                 </button>
 
                 <div
                     className={cn(
-                        "flex min-h-11 w-full items-center gap-3 rounded-lg p-2 text-left transition-colors hover:bg-white/5",
+                        "flex min-h-11 w-full items-center gap-3 rounded-sm p-2 text-left transition-colors hover:bg-white/5",
                         collapsed && "justify-center"
                     )}
                 >
-                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-parchment text-background-dark font-bold">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-parchment text-background-dark font-bold">
                         <User size={16} />
                     </div>
                     {!collapsed && (

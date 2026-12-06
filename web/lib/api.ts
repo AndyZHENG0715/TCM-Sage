@@ -353,11 +353,14 @@ export interface GraphSearchResult {
 }
 
 export async function fetchGraphSearch(query: string, limit: number = 20): Promise<GraphSearchResult[]> {
-    if (!PRESENTATION_MODE && !getLiveAccessCode()) return recordedGraphSearch(query, limit);
+    // Prefer a recorded snapshot when one exists; otherwise guests and coded
+    // users may both hit the public read-only graph search route.
+    const recorded = recordedGraphSearch(query, limit);
+    if (!PRESENTATION_MODE && recorded.length) return recorded;
     const params = new URLSearchParams({ q: query, limit: String(limit) });
     const res = await fetch(`${BACKEND_URL}/graph/search?${params.toString()}`);
     if (!res.ok) {
-        return [];
+        return recorded;
     }
     const data = (await res.json()) as { results: GraphSearchResult[] };
     return data.results;

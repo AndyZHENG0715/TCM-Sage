@@ -6,13 +6,14 @@ import { useI18n } from "@/i18n/context";
 import { Citation, GraphCitation, TextCitation } from "@/lib/types";
 import { BookOpen, ExternalLink, Loader2, Network, X } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import { KGViewer } from "./KGViewer";
 import { recordedGraph } from "@/lib/showcase";
 
 interface CitationPanelProps {
     citation: Citation | null;
     onClose: () => void;
+    closeButtonRef?: RefObject<HTMLButtonElement | null>;
 }
 
 function HighlightedText({
@@ -37,7 +38,7 @@ function HighlightedText({
     return (
         <>
             {before}
-            <mark className="bg-primary/20 text-parchment-text px-0.5 rounded">
+            <mark className="bg-primary/20 px-0.5 text-parchment-text">
                 {highlighted}
             </mark>
             {after}
@@ -117,22 +118,22 @@ function TextCitationContent({
     return (
         <div className="space-y-6">
             <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                    <h3 className="font-sans text-sm font-semibold text-[#8c8578] uppercase">
+                <div className="flex items-center justify-between gap-3">
+                    <h3 className="font-sans text-[0.7rem] font-semibold uppercase tracking-[0.16em] text-[#8c8578]">
                         {t.citation.passageContent}
                     </h3>
                     {chunkId && (
                         <button
+                            type="button"
                             onClick={() => setShowFullText(!showFullText)}
-                            className="text-xs font-bold text-primary hover:underline flex items-center gap-1"
+                            className="text-xs font-semibold text-primary-dark hover:underline"
                         >
                             {showFullText ? t.citation.viewSnippet : t.citation.viewFullParagraph}
                         </button>
                     )}
                 </div>
-                <div className="relative pl-6">
-                    <div className="absolute left-0 top-0 bottom-0 w-1 bg-primary/50 rounded-full" />
-                    <p className="font-serif text-lg text-parchment-text leading-loose whitespace-pre-wrap">
+                <div className="citation-passage">
+                    <p className="whitespace-pre-wrap font-serif text-lg leading-loose text-parchment-text">
                         {loading ? (
                             <span className="inline-flex items-center gap-2 text-[#8c8578]">
                                 <Loader2 size={16} className="animate-spin" />
@@ -150,22 +151,22 @@ function TextCitationContent({
             </div>
 
             {ocrArtifacts.length > 0 && (
-                <div className="rounded-lg border border-amber-300/60 bg-amber-50/70 px-4 py-3 text-sm text-amber-900">
+                <div className="border border-amber-700/25 bg-amber-50/80 px-4 py-3 text-sm text-amber-950">
                     {t.citation.ocrWarning} {ocrArtifacts.join(", ")}
                 </div>
             )}
 
             {error && (
-                <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                <div className="border border-red-300/80 bg-red-50 px-4 py-3 text-sm text-red-800">
                     {error}
                 </div>
             )}
 
-            <div className="flex gap-2">
-                <span className="inline-flex items-center px-2 py-1 rounded bg-[#dcd3b8]/50 text-[#5c5548] text-xs font-medium">
-                    {citation.recorded ? "Recorded source · no live relevance score" : `Retrieval score: ${citation.score.toFixed(3)} · not a confidence probability`}
-                </span>
-            </div>
+            <p className="border border-[#dcd3b8] bg-[#f7f2e6] px-3 py-2 text-xs leading-relaxed text-[#5c5548]">
+                {citation.recorded
+                    ? t.citation.recordedScore
+                    : `${t.citation.relevance}: ${citation.score.toFixed(3)} · ${t.citation.scoreDisclaimer}`}
+            </p>
         </div>
     );
 }
@@ -176,30 +177,30 @@ function GraphCitationContent({ citation }: { citation: GraphCitation }) {
     return (
         <div className="space-y-6">
             <div className="space-y-2">
-                <h3 className="font-sans text-sm font-semibold text-[#8c8578] uppercase">
+                <h3 className="font-sans text-[0.7rem] font-semibold uppercase tracking-[0.16em] text-[#8c8578]">
                     {t.citation.factRelationship}
                 </h3>
                 <KGViewer citation={citation} subgraph={recordedGraph(seed)} />
             </div>
 
             <div className="space-y-3">
-                <h3 className="font-sans text-sm font-semibold text-[#8c8578] uppercase">
+                <h3 className="font-sans text-[0.7rem] font-semibold uppercase tracking-[0.16em] text-[#8c8578]">
                     {t.citation.traversalMetadata}
                 </h3>
-                <div className="grid grid-cols-2 gap-4">
-                    <div className="p-3 bg-[#f5f5f5] rounded-lg border border-gray-200">
-                        <p className="text-xs text-gray-500 uppercase">{t.citation.depth}</p>
-                        <p className="text-lg font-bold text-gray-800">{citation.depth}-{t.citation.hop}</p>
+                <div className="grid grid-cols-2 gap-3">
+                    <div className="border border-[#dcd3b8] bg-[#f7f2e6] p-3">
+                        <p className="text-[0.65rem] uppercase tracking-[0.12em] text-[#8c8578]">{t.citation.depth}</p>
+                        <p className="mt-1 font-serif text-lg text-parchment-text">{citation.depth}-{t.citation.hop}</p>
                     </div>
                 </div>
             </div>
 
             {citation.source_ref && (
                 <div className="space-y-3">
-                    <h3 className="font-sans text-sm font-semibold text-[#8c8578] uppercase">
+                    <h3 className="font-sans text-[0.7rem] font-semibold uppercase tracking-[0.16em] text-[#8c8578]">
                         {t.citation.provenance}
                     </h3>
-                    <pre className="p-3 bg-gray-100 rounded text-xs overflow-x-auto text-gray-700">
+                    <pre className="overflow-x-auto border border-[#dcd3b8] bg-[#f7f2e6] p-3 text-xs text-[#5c5548]">
                         {JSON.stringify(citation.source_ref, null, 2)}
                     </pre>
                 </div>
@@ -208,7 +209,7 @@ function GraphCitationContent({ citation }: { citation: GraphCitation }) {
     );
 }
 
-export function CitationPanel({ citation, onClose }: CitationPanelProps) {
+export function CitationPanel({ citation, onClose, closeButtonRef }: CitationPanelProps) {
     const { t } = useI18n();
     const [sourceLabel, setSourceLabel] = useState<string>("");
 
@@ -220,36 +221,38 @@ export function CitationPanel({ citation, onClose }: CitationPanelProps) {
     const chunkId = isText ? (citation as TextCitation).chunk_id : undefined;
 
     return (
-        <div className="relative h-full w-full sm:w-[400px] lg:w-[450px] bg-parchment shadow-2xl transform transition-transform duration-300 ease-in-out flex flex-col border-l border-[#dcd3b8] shrink-0">
-            <div className="flex items-center justify-between p-6 border-b border-[#dcd3b8] bg-[#ebe5d5]">
-                <div className="flex items-center gap-3">
-                    <div className="p-2 bg-primary/10 rounded-lg text-primary-dark">
-                        <BookOpen size={20} />
+        <div className="citation-drawer h-full w-full shrink-0">
+            <div className="citation-drawer-head">
+                <div className="flex min-w-0 items-start gap-3">
+                    <div className="mt-0.5 border border-primary/30 bg-primary/10 p-2 text-primary-dark">
+                        <BookOpen size={18} />
                     </div>
                     <div className="min-w-0 flex-1">
-                        <h2 className="font-sans text-xs font-bold text-[#8c8578] uppercase tracking-wider">
+                        <h2 className="font-sans text-[0.65rem] font-semibold uppercase tracking-[0.16em] text-[#8c8578]">
                             {isText ? t.citation.textSource : t.citation.graphFact}
                         </h2>
-                        <p className="font-serif font-bold text-parchment-text text-lg leading-tight truncate max-w-[250px]">
+                        <p className="mt-1 truncate font-serif text-lg leading-tight text-parchment-text">
                             {sourceLabel || `Ref [${citation.number}]`}
                         </p>
                         {sourceLabel && (
-                            <p className="font-sans text-[10px] text-[#8c8578] uppercase mt-0.5">
+                            <p className="mt-0.5 font-sans text-[0.65rem] uppercase tracking-[0.12em] text-[#8c8578]">
                                 Ref [{citation.number}]
                             </p>
                         )}
                     </div>
                 </div>
                 <button
+                    ref={closeButtonRef}
+                    type="button"
                     onClick={onClose}
-                    className="p-2 text-[#8c8578] hover:text-primary-dark hover:bg-[#dcd3b8]/50 rounded-full transition-colors"
+                    className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center border border-transparent text-[#8c8578] transition-colors hover:border-[#dcd3b8] hover:bg-[#dcd3b8]/40 hover:text-primary-dark"
                     aria-label={t.common.close}
                 >
-                    <X size={20} />
+                    <X size={18} />
                 </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6">
+            <div className="flex-1 overflow-y-auto p-5 sm:p-6">
                 {isText ? (
                     <TextCitationContent
                         key={chunkId || `text-${citation.number}`}
@@ -261,22 +264,22 @@ export function CitationPanel({ citation, onClose }: CitationPanelProps) {
                 )}
             </div>
 
-            <div className="p-6 border-t border-[#dcd3b8] bg-[#ebe5d5]">
+            <div className="border-t border-[#dcd3b8] bg-[#ebe5d5] p-5 sm:p-6">
                 {isText && chunkId ? (
                     <Link
                         href={`/source/${chunkId}?from=chat`}
                         target="_blank"
-                        className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-primary text-white font-sans font-bold rounded-lg hover:bg-primary-dark transition-colors shadow-sm"
+                        className="flex w-full items-center justify-center gap-2 bg-primary-dark px-4 py-3 font-sans text-sm font-semibold text-parchment transition hover:brightness-110"
                     >
-                        <ExternalLink size={18} />
+                        <ExternalLink size={16} />
                         {t.citation.viewFullContext}
                     </Link>
                 ) : (
                     <Link
                         href={`/kg/${encodeURIComponent(citation.type === "graph" ? ((citation as GraphCitation).fact.match(/^(.+?)\s*--/)?.[1]?.trim() || "graph") : "graph")}`}
-                        className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-primary text-white font-sans font-bold rounded-lg hover:bg-primary-dark transition-colors shadow-sm"
+                        className="flex w-full items-center justify-center gap-2 bg-primary-dark px-4 py-3 font-sans text-sm font-semibold text-parchment transition hover:brightness-110"
                     >
-                        <Network size={18} />
+                        <Network size={16} />
                         {t.citation.exploreFullGraph}
                     </Link>
                 )}

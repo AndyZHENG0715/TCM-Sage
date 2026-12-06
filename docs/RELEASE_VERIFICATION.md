@@ -10,7 +10,19 @@ Checked 2026-10-25 (Asia/Taipei). Public frontend https://tcm-sage-sandy.vercel.
 
 ## Operations and remaining checks
 
-Render Free has an ephemeral filesystem. SQLite admission counts survive process reuse of the same file, but can reset on instance replacement. Do not describe them as durable account-wide monthly budgets. Initial access is code-restricted with conservative limits, fixed free-only provider IDs and no paid fallback. A durable external ledger is required before unrestricted live access or any paid model support. LIVE_ENABLED=0 immediately denies new admission after environment rollout; removing provider keys also prevents inference. Existing streams may finish. Do not share access codes publicly; rotate by replacing LIVE_ACCESS_CODE_HASH. Render may sleep and providers may exhaust quotas; local prerecorded examples remain usable independently.
+Render Free has an ephemeral filesystem. Prefer Turso (`TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN`) for durable Gemini USD reservations so instance replacement cannot re-open the grant-cycle ceiling. Local SQLite admission/rate counts may still reset and that is acceptable. Do not set `RELEASE_LEDGER_DURABLE=1` unless the local SQLite path is on persistent storage and Turso is not used. Live access allows guests on `openrouter/free` with separate guest caps; valid project codes use direct `gemini-4-hydrogen` only when a durable Gemini backend + grant-cycle budget + `GOOGLE_API_KEY` are present, otherwise they fall back to the free router before Google spend (including Turso timeout/error). Invalid codes remain 401. OpenRouter free-router requests keep zero `max_price`. LIVE_ENABLED=0 immediately denies new admission after environment rollout; removing provider keys also prevents inference. Existing streams may finish. Do not share access codes publicly; rotate by replacing LIVE_ACCESS_CODE_HASH. Render may sleep and providers may exhaust quotas; local prerecorded examples remain usable independently.
+
+## Guest openrouter/free local verification (2026-12-06)
+
+Local mocked checks cover guest vs coded model selection for classify/answer/verify, guest/coded quota isolation, blank Authorization as guest, generation-failure citation fallback, and proxy behaviour that does not invent an Authorization header. No real provider calls were made in that pass. Deployed no-code behaviour historically returned 401 before guest mode; re-verify guest 200 after the next rollout.
+
+## Two-tier Gemini local verification (2026-12-06)
+
+Local mocked checks cover: durable Gemini USD reservations per `GOOGLE_GRANT_CYCLE_ID`, atomic contention, no Gemini spend without durable backend/budget/key/cycle, coded fallback to `openrouter/free` when exhausted or unsafe, invalid-code rejection before providers, Gemini request shaping (Google key only, thinking level, maxOutputTokens including thinking), and `/config` two-tier advertisement. No real Google/OpenRouter/SiliconFlow calls, secret reads, publish or deploy in that pass.
+
+## Turso durable ledger local verification (2026-12-06)
+
+Andy chose Turso for Render Free. Local mocked checks (in-memory fake `/v2/pipeline`, no real Turso credentials or network) cover: Turso-backed Gemini enablement without `RELEASE_LEDGER_DURABLE`, atomic conditional reservation under contention, idempotent same-lease retry, budget exhaustion fallback, and timeout/HTTP/error fail-closed fallback to `openrouter/free`. Official client surface used by production code is stdlib HTTPS `POST /v2/pipeline` ([HTTP reference](https://docs.turso.tech/sdk/http/reference)). After rollout with real Turso secrets, re-check guest free, coded Gemini, exhausted-budget fallback, Turso-down fallback, and invalid-code 401.
 
 ## Linux corpus normalization fix
 

@@ -5,7 +5,7 @@ import { useI18n } from "@/i18n/context";
 import { MessageBubble } from "./MessageBubble";
 import { ChatInput } from "./ChatInput";
 import { useEffect, useRef, useState, useCallback } from "react";
-import { ArrowDown } from "lucide-react";
+import { AlertTriangle, ArrowDown } from "lucide-react";
 
 interface ChatAreaProps {
     messages: Message[];
@@ -13,6 +13,7 @@ interface ChatAreaProps {
     title: string | null;
     onSend: (message: string) => void;
     onCitationClick: (citation: Citation) => void;
+    error?: string | null;
 }
 
 export function ChatArea({
@@ -21,10 +22,19 @@ export function ChatArea({
     title,
     onSend,
     onCitationClick,
+    error = null,
 }: ChatAreaProps) {
     const scrollRef = useRef<HTMLDivElement>(null);
     const [isUserScrolledUp, setIsUserScrolledUp] = useState(false);
     const { t } = useI18n();
+
+    const visibleMessages = messages.filter(
+        (m) => m.role === "user" || m.content.length > 0
+    );
+    const hasConversation = visibleMessages.length > 0;
+    const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+    const showWaitingStatus =
+        isStreaming && (!lastAssistant || lastAssistant.content.length === 0);
 
     const isNearBottom = useCallback(() => {
         const el = scrollRef.current;
@@ -32,18 +42,19 @@ export function ChatArea({
         return el.scrollHeight - el.scrollTop - el.clientHeight < 100;
     }, []);
 
-    // Auto-scroll only when user hasn't scrolled up
     useEffect(() => {
         if (scrollRef.current && !isUserScrolledUp) {
             scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
         }
-    }, [messages, isStreaming, isUserScrolledUp]);
+    }, [messages, isStreaming, isUserScrolledUp, error]);
 
-    // Re-lock auto-scroll when user sends a message
-    const handleSend = useCallback((message: string) => {
-        setIsUserScrolledUp(false);
-        onSend(message);
-    }, [onSend]);
+    const handleSend = useCallback(
+        (message: string) => {
+            setIsUserScrolledUp(false);
+            onSend(message);
+        },
+        [onSend]
+    );
 
     const handleScroll = useCallback(() => {
         setIsUserScrolledUp(!isNearBottom());
@@ -57,72 +68,88 @@ export function ChatArea({
     }, []);
 
     return (
-        <div className="flex flex-col h-full bg-background-dark relative">
-            {/* Header */}
-            <div className="px-6 py-4 border-b border-white/5 bg-background-dark/80 backdrop-blur-md sticky top-0 z-10">
-                <h2 className="text-lg font-serif font-medium text-parchment truncate text-center">
+        <div className="chat-room flex flex-col h-full relative">
+            <header className="chat-header sticky top-0 z-10 px-5 py-3.5 sm:px-6">
+                <p className="text-center text-[0.65rem] font-sans uppercase tracking-[0.22em] text-ink-mute">
+                    {t.chat.emptyEyebrow}
+                </p>
+                <h2 className="mt-1 text-center font-serif text-lg font-medium text-parchment truncate">
                     {title || t.chat.newInvestigation}
                 </h2>
-            </div>
+                <span className="chat-header-mark mt-2.5 block" aria-hidden />
+            </header>
 
-            {/* Messages */}
             <div
                 ref={scrollRef}
                 onScroll={handleScroll}
-                className="flex-1 overflow-y-auto w-full px-4 sm:px-6 py-6 scroll-smooth"
+                className="flex-1 overflow-y-auto w-full px-4 sm:px-6 py-5 scroll-smooth motion-reduce:scroll-auto"
             >
-                <div className="w-full max-w-4xl mx-auto min-h-full">
-                    {messages.filter((m) => m.role === "user" || m.content.length > 0).length === 0 ? (
-                        <div className="flex flex-col items-center justify-center h-full text-center select-none pb-20">
-                            <div className="w-24 h-24 rounded-full bg-gradient-to-br from-primary/20 to-transparent flex items-center justify-center mb-6">
-                                <span className="text-4xl">☯</span>
-                            </div>
-                            <h3 className="text-xl font-serif font-bold text-parchment mb-2">
-                                {t.chat.welcomeTitle}
-                            </h3>
-                            <p className="text-sm text-gray-400 max-w-md">
-                                {t.chat.welcomeDescription}
-                            </p>
+                {!hasConversation ? (
+                    <div className="chat-empty select-none">
+                        <div className="chat-empty-seal" aria-hidden>
+                            經
                         </div>
-                    ) : (
-                        messages
-                            .filter((msg) => msg.role === "user" || msg.content.length > 0)
-                            .map((msg, idx) => (
-                                <MessageBubble
-                                    key={idx}
-                                    message={msg}
-                                    onCitationClick={onCitationClick}
-                                />
-                            ))
-                    )}
+                        <p className="mb-2 text-[0.7rem] font-sans uppercase tracking-[0.2em] text-ink-mute">
+                            {t.chat.emptyEyebrow}
+                        </p>
+                        <h3 className="mb-3 font-serif text-2xl font-semibold text-parchment text-balance">
+                            {t.chat.welcomeTitle}
+                        </h3>
+                        <span className="ink-rule mx-auto mb-4" aria-hidden />
+                        <p className="text-sm leading-relaxed text-ink-mute text-pretty">
+                            {t.chat.welcomeDescription}
+                        </p>
+                    </div>
+                ) : (
+                    <div className="chat-thread">
+                        {visibleMessages.map((msg, idx) => (
+                            <MessageBubble
+                                key={`${msg.role}-${msg.timestamp ?? idx}-${idx}`}
+                                message={msg}
+                                onCitationClick={onCitationClick}
+                                isStreaming={
+                                    isStreaming &&
+                                    idx === visibleMessages.length - 1 &&
+                                    msg.role === "assistant"
+                                }
+                            />
+                        ))}
 
-                    {/* Streaming Indicator */}
-                    {isStreaming && (
-                        <div className="flex justify-start w-full mb-6">
-                            <div className="flex items-center gap-1.5 p-4 bg-parchment/10 rounded-2xl rounded-tl-sm">
-                                <div className="w-2 h-2 bg-primary rounded-full animate-bounce [animation-delay:-0.3s]"></div>
-                                <div className="w-2 h-2 bg-primary rounded-full animate-bounce [animation-delay:-0.15s]"></div>
-                                <div className="w-2 h-2 bg-primary rounded-full animate-bounce"></div>
+                        {showWaitingStatus && (
+                            <div className="chat-stream-status" role="status" aria-live="polite">
+                                <span className="chat-stream-dot" aria-hidden />
+                                {t.chat.streaming}
                             </div>
-                        </div>
-                    )}
-                </div>
+                        )}
+                    </div>
+                )}
             </div>
 
-            {/* Scroll to bottom button */}
             {isUserScrolledUp && (
                 <button
+                    type="button"
                     onClick={scrollToBottom}
-                    className="absolute bottom-28 right-6 p-2.5 bg-sidebar-dark/90 hover:bg-sidebar-dark border border-white/10 text-parchment/70 hover:text-primary rounded-full shadow-lg backdrop-blur-sm transition-all z-20"
+                    className="chat-scroll-fab"
                     aria-label={t.common.scrollToBottom}
                 >
                     <ArrowDown size={18} />
                 </button>
             )}
 
-            {/* Input */}
-            <div className="w-full bg-gradient-to-t from-background-dark to-transparent pt-4">
-                <ChatInput onSend={handleSend} isLoading={isStreaming} />
+            <div className="w-full bg-gradient-to-t from-background-dark via-background-dark/95 to-transparent pt-3">
+                {error ? (
+                    <div className="chat-error" role="alert">
+                        <AlertTriangle size={18} className="mt-0.5 shrink-0 text-[#e8a48a]" />
+                        <div className="min-w-0">
+                            <p className="text-pretty">{error}</p>
+                            <p className="mt-1 text-xs text-[#e8a48a]/80">{t.chat.errorRetryHint}</p>
+                        </div>
+                    </div>
+                ) : null}
+                <ChatInput
+                    onSend={handleSend}
+                    isLoading={isStreaming}
+                />
             </div>
         </div>
     );

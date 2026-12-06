@@ -1,38 +1,91 @@
 # Handoff
 
-## Clause 13 landing page branch
+## Two-tier guest free + coded Gemini — 2026-12-06 HKT
 
-Checked at `6a849c2` (origin/main), 2026-11-23 HKT. The default recorded question, its first answer sentence and the **Read original passage** action appear together before the live access card. The button opens the existing citation drawer for clause 13. Review the phone and desktop comparisons under `docs/ux-clause-first/`. The earlier readiness handoff is in PR #7. Existing unrelated checkout edits remain separate.
-
-Verification: all eight frontend tests, ESLint and the production build with TypeScript passed. Local recorded replay completed at both 390 × 844 and 1440 × 900. The passage action ended at y=421 and y=370 respectively. Retrieval mode was bundled replay. Next step: review the draft PR.
-
-Checked at: `735107f` locally and merged origin/main `38f19d4` on 2026-10-25 (Asia/Taipei), plus deployment-state documentation changes below. Remote fetched this continuation. Branch: `codex/free-retrieval-validation`. Canonical workspace: `E:/Projects/tcm-sage` on Windows.
+Local worktree on `feat/modernize-ui-ux`. Guests (no access code) use OpenRouter `openrouter/free`. Valid project codes use direct Google Gemini API `gemini-4-hydrogen` for classification, generation and verification when a **durable** USD ledger and grant-cycle budget are configured. If Gemini spend is unsafe or the cycle budget is exhausted, coded users fall back to `openrouter/free` before any Google spend; invalid codes are still rejected. Reading-room UI redesign remains in the same checkout and is preserved.
 
 ## Authorization and current goal
 
-Andy explicitly authorized autonomous implementation and deployment until TCM-Sage is fully online, superseding prior phase/sample/hosting holds. Use Vercel Hobby frontend and Render Free backend; no paid upgrade/card setup. Both accounts are logged in. SiliconFlow and OpenRouter keys are configured locally; never print or commit them. See `docs/RELEASE_EXECUTION.md` for release acceptance and ownership.
+Andy confirmed the monthly Google AI Pro **US$10** promotional credit is claimed, and chose **Turso** for the durable Gemini budget ledger so Render Free can stay without a paid persistent disk. This pass implements Turso SQL-over-HTTP reservations (stdlib client, official `/v2/pipeline`), atomic conditional + idempotent writes, fail-closed free-router fallback on unavailable/ambiguous Turso results, mocked tests and ops docs only. Do not publish, push, deploy, make real provider calls, read secrets, or change billing accounts from this sub-agent turn.
+
+## Official Gemini pricing cited (2026-12-06)
+
+Paid-tier `gemini-4-hydrogen` (Standard):
+
+| Feature | Paid USD / 1M tokens |
+| --- | --- |
+| Input | **$1.50** |
+| Output (including thinking tokens) | **$7.50** |
+| Implicit context caching | $0.075 (explicit caching not supported) |
+
+Sources: [Gemini Developer API pricing](https://aistudio.google.com/docs/pricing), [gemini-4-hydrogen model card](https://aistudio.google.com/docs/models/gemini-4-hydrogen), [Thinking guide](https://aistudio.google.com/docs/thinking) (thinking tokens bill as output; `maxOutputTokens` includes thought + visible text). Google AI Pro monthly **US$10** Cloud credits: [plan credits](https://aistudio.google.com/learn/use-google-ai-plan-credits-in-ai-studio), [Google AI plans](https://aistudio.google.com/docs/google-ai-plans). Credits apply after a prepaid billing balance is active; promotional credits are drawn before prepaid funds; each monthly grant lasts 12 months and can accumulate.
+
+## Routing
+
+- **Guest (no/blank Authorization):** `openrouter/free`; reserves 3 upstream OpenRouter calls against `guest_calls_day` (default 500). `guest_ip_day` default 5.
+- **Valid code + Gemini ready:** direct `GOOGLE_API_KEY` → `gemini-4-hydrogen` for classify/answer/verify. Reserves conservative nano-USD for all three stages (input + max output including thinking) against `GOOGLE_BUDGET_USD_CENTS` for `GOOGLE_GRANT_CYCLE_ID`. No refund on errors/interrupts.
+- **Valid code + Gemini not ready or budget exhausted:** fall back to `openrouter/free` and also reserve against the shared free-router call budget. Still counts toward coded rate/day/month ceilings.
+- **Invalid code:** HTTP 401 before any provider call.
+
+## Gemini spend safety (mandatory)
+
+Gemini spend is enabled only when **all** of these are true:
+
+1. A durable Gemini backend is configured:
+   - **Preferred on Render Free:** `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` (SQL over HTTPS; no local persistent disk), or
+   - **Alternative:** `RELEASE_LEDGER_DURABLE=1` with `RELEASE_LEDGER_PATH` on persistent storage
+2. `GOOGLE_GRANT_CYCLE_ID` non-empty (e.g. `pro-2026-12` for the current credit grant window)
+3. `GOOGLE_BUDGET_USD_CENTS` > 0 (TCM-Sage share of the Pro credit; `1000` = US$10.00)
+4. `GOOGLE_API_KEY` present in the process environment
+
+Without that set, coded traffic uses the free-router fallback and **does not** call Google. Do **not** set `RELEASE_LEDGER_DURABLE=1` on Render Free ephemeral disk. Turso remote reservations survive instance replacement; local SQLite admission/rate counts may still reset and that is acceptable.
+
+Turso writes use an atomic conditional `INSERT...SELECT` under `BEGIN IMMEDIATE` via the official HTTP pipeline ([SQL over HTTP](https://docs.turso.tech/sdk/http/reference)). Same-lease retries are idempotent when the stored cycle/nanos match. Unavailable, timed-out, or ambiguous Turso results **fail closed** to `openrouter/free` before any Google spend.
+
+Shared-billing caveat: the local/Turso ledger only bounds TCM-Sage reservations. Other apps on the same Google Cloud billing account can still consume the Pro credit. Set `GOOGLE_BUDGET_USD_CENTS` to the amount you are willing to allocate to this service for the grant cycle.
+
+## Exact environment names
+
+| Name | Role |
+| --- | --- |
+| `LIVE_ENABLED` | `1` to admit live queries |
+| `LIVE_ACCESS_CODE_HASH` | SHA-256 hex of the project access code |
+| `OPENROUTER_API_KEY` | Guest + coded free-router fallback |
+| `SILICONFLOW_API_KEY` | Embedding/rerank (unchanged) |
+| `BGE_INDEX_PATH` | Restored BGE index directory |
+| `GOOGLE_API_KEY` | Direct Gemini for coded path |
+| `GOOGLE_GRANT_CYCLE_ID` | Current credit grant window id (rotate when a new monthly grant should start a fresh local budget) |
+| `GOOGLE_BUDGET_USD_CENTS` | Local ceiling in USD cents for that grant cycle |
+| `TURSO_DATABASE_URL` | Turso/libSQL DB URL (`libsql://…` or `https://…`); enables durable Gemini ledger |
+| `TURSO_AUTH_TOKEN` | Turso DB token (Bearer) |
+| `TURSO_TIMEOUT_SECONDS` | Optional Turso HTTP timeout (default `3`) |
+| `RELEASE_LEDGER_DURABLE` | `1` only when local SQLite path is on persistent storage (alternative to Turso) |
+| `RELEASE_LEDGER_PATH` | Local SQLite for admissions/rate limits (+ Gemini only if durable flag set without Turso) |
+| `RELEASE_*` | Optional tighter count caps (`GUEST_CALLS_DAY`, `IP_DAY`, …) |
+| `ALLOWED_ORIGINS` | CORS allowlist |
+
+Fixed model IDs in code: guest `openrouter/free`; coded `gemini-4-hydrogen`. OpenRouter requests keep `max_price` prompt/completion at 0.
 
 ## Current state
 
-- Full real BGE index build COMPLETE under retrieval worker: version `vectorstore/bge-m3/20261024T015651Z-223a0f34`, 12,204/12,204 verified records; session1679 exited0. Manifest complete. Builder preserves corpus and reuses 256 validated sample vectors. Portable exports packaged in deploy/bge-m3. Offline native restore passed all12,204 records and19 tests; Linux execution remains unverified.
-- Fixed free models: SiliconFlow `BAAI/bge-m3` and `BAAI/bge-reranker-v2-m3`; OpenRouter `nvidia/nemotron-3-ultra-550b-a55b:free`. Account endpoint confirmed 1,000 free-model requests/day. Gemma free endpoints returned 429; no paid fallback. A small Nemotron classifier probe succeeded; full generated-answer quality remains unverified.
-- New isolated backend: `src/release_api.py`, `release_runtime.py`, `release_limits.py`. Access-code gate, SQLite quotas, bounded requests, fixed providers, sanitized failures, source/graph reads, disabled Arena. SQLite only survives when its filesystem survives; Render instance replacement can reset counters. Initial live access is code-restricted, one concurrent query, ten per code/day,20global/day and100global/month per surviving ledger. No durable account-wide monthly quota claim. Durable external storage is required before unrestricted access or paid models.
-- New frontend defaults to six labelled prerecorded bilingual examples with corpus/graph fixtures and local source navigation; English default. Live code held only in session memory. Historical presentation remains opt-in via NEXT_PUBLIC_PRESENTATION_MODE=1. No public Arena writes/raw vote exports.
-- Frontend worker owns final build and port3001 preview. Audit worker owns full-index independent evaluation runner and tests. Retrieval worker owns full build and Linux restore. Root owns integration/deployment/docs. Shared browser operations are root-only.
-- Release PR #2 MERGED into main as ea8de65. Render Free service srv-dbe2k47b9u1s73bvd3ng at https://tcm-sage-api.onrender.com successfully restored12204 vectors and launched Linux ASGI. Key-enabled deployment dep-dber9o5g1s2s73dhq420 succeeded; fingerprint-fix deployment dep-dbercs0473hc739cqr80 is live. Keys and access hash uploaded via explicitly authorized service-only file, subsequently removed locally after upload. No values were displayed. Vercel project tcm-sage, root web, live at https://tcm-sage-sandy.vercel.app . Both Linux backends and public frontend deployed successfully. PR#3 merged38f19d4 fixes Windows/Linux JSON line-ending fingerprints without corpus/vector edits. Keys must never be set on Vercel frontend. Planning draft PR #1 remains historical.
+- Full real BGE index COMPLETE: `vectorstore/bge-m3/20261024T015651Z-223a0f34`, 12,204/12,204 verified. Portable exports in `deploy/bge-m3`.
+- Isolated backend: `src/release_api.py`, `release_runtime.py`, `release_limits.py`, `turso_ledger.py`. Public Arena disabled. Frontend reading-room UI preserved; access code remains optional.
+- Deployed baseline (pre-Gemini coded path): Render `https://tcm-sage-api.onrender.com`, Vercel `https://tcm-sage-sandy.vercel.app`. Two-tier Gemini + Turso changes are local until a later deploy.
 
-## Retrieval evidence
+## Verification (this pass)
 
-Frozen 256-record actual sample: 32 fixed-free calls, 1,024 dimensions. Hit@5 lexical8/12, dense11/12, reranked12/12; required-source coverage .625/.875/.958333. These enriched sample metrics are not corpus or clinical accuracy. Strict cross-book label miss has a relevant unlabelled Qianjin alternative; preserve old labels and metrics. Independent new fixture frozen before full evaluation: `scripts/fixtures/retrieval_independent_cases.json`, SHA256 `25893dad77f99dd77ae01ba09266f7ed08f9945caca543c988483cd31f9d3e08`. Evaluate unfiltered and metadata-filtered lanes separately. All three unsupported controls retrieve neighbours; no abstention threshold validated. See retrieval validation/review documents.
-
-## Verification
-
-Current release tests: runtime28PASS, API13PASS, limits16PASS; retrieval/restore19PASS. Frontend eight tests/lint/TypeScript/build passed; final error-placeholder/input-length polish pending worker check. Runtime includes rejection of malformed classifiers, truncated/empty nonstream responses and empty DONE streams. All are mocked/no provider calls. Frontend lint and four fixture/replay tests PASS; final production rebuild pending the last graph-alias fixture change. Earlier production build passed compile/typecheck/prerender. Full corpus evaluation completed: lexical9/12, dense11/12, rerank12/12 hit@5; strict source coverage .958333 (one required passage ranks6). Two tiny generated-answer/out-of-scope smokes passed; browser390px DOM/source checks passed. Linux portable restore and initial startup passed. Windows combined read-side peakRSS279.62MiB; actual Linux retrieval/generation via frontend proxy passed in39seconds with one exact citation and valid bounds. Deployed health200, no-code401, Arena403,source200 andgraph200(31nodes/30edges) passed. Browser replay/language/source/graph and390pxnooverflow passed; replay network capture contained zero backend requests. See docs/RELEASE_VERIFICATION.md. Tested retrieval mode is isolated BGE sample and in-progress full BGE build, not legacy DEMO_MODE=0/DashScope.
+- Backend mocked tests (no provider calls/secrets/real Turso): **85 PASS** (`test_release_limits` 33, `test_release_runtime` 34, `test_release_api` 18) — includes Turso concurrency, timeout/error fail-closed fallback, idempotent lease, and local SQLite durable path regression.
+- Frontend: TypeScript, ESLint, and proxy tests when touched; unrelated UI work preserved.
+- Conservative Gemini reservation ≈ **US$0.1198 / query** (three stages, thinking included in maxOutputTokens). No real Google/OpenRouter/SiliconFlow/Turso calls and no publish/push/deploy in this turn.
 
 ## Preserve
 
-Original unrelated presentation changes: .gitignore, README.md, src/embeddings.py, src/main.py, src/ui_backend.py; untracked .editorconfig, .gitattributes, src/demo_mode.py. Do not revert or silently include them in release commits. Corpus and graph are read-only. Legacy vectorstore/chroma absent; legacy12592-ID checkpoint is stale and must not be reused/reset. Current corpus12204 chunks/17 books; graph18450 entities/21476 edges.
+Unrelated reading-room UI redesign and earlier presentation-layer files remain. Do not revert corpus/graph. Do not include secrets.
 
-## Next
+## Next (Andy / deploy)
 
-Final source-claim guard/UIpolish/docs change pending commit+PRmerge+autodeploy. The successful live answer incorrectly expanded『用前第一方』toClause1 and the LLMverifier falselySUPPORTED it; new deterministic source-clause-number guard rejects that claim and prompt distinguishesformula/clause.28runtime/13APItests passed; guardusescanonicalcorpus metadata for admittedcitations only. Recheck one actual deployed question after final rollout, and record its outcome. Keep fallible-verifier limitations explicit. Local ignored .env.release-access holds the private tester code; do not output or commit it. Original unrelated edits remain untouched. Genuine provider authentication/terms or sensitive key transmission may require a specific human action; prepare concrete service configuration first.
+1. Create a Turso Free database and DB token (keep token out of chat; put it only in Render secrets). Official: [Turso](https://docs.turso.tech/), [SQL over HTTP](https://docs.turso.tech/sdk/http/reference).
+2. Confirm the Google Cloud project behind `GOOGLE_API_KEY` is the one linked to the claimed Pro credits.
+3. Choose `GOOGLE_GRANT_CYCLE_ID` and `GOOGLE_BUDGET_USD_CENTS` for TCM-Sage’s share.
+4. On Render Free: set `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, grant/budget/key envs; leave `RELEASE_LEDGER_DURABLE` unset/`0`. Confirm `/config` shows `gemini_spend_ready: true` and `gemini_ledger_backend: "turso"`.
+5. Deploy from the intended release branch; re-check guest free, coded Gemini, exhausted-budget fallback, Turso-down free-router fallback, and invalid-code 401.

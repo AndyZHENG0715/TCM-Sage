@@ -28,14 +28,20 @@
   },
   "chat": {
     "title": "TCM-Sage 研究助手",
-    "welcomeTitle": "TCM-Sage 研究助手",
-    "welcomeDescription": "提出临床问题，探索经典文献，综合中医知识，提供可验证的引文。",
-    "inputPlaceholder": "输入你的中医问题…",
+    "welcomeTitle": "开启一次经典研读",
+    "welcomeDescription": "提出临床问题，对照可验证的古籍原文，循引用回到出处。",
+    "emptyEyebrow": "研读室",
+    "inputPlaceholder": "向经典提出你的问题…",
     "disclaimer": "TCM-Sage 可能出错，请核实重要的临床信息。",
     "newInvestigation": "新研究",
     "attachmentComingSoon": "附件功能即将上线",
     "copyResponse": "复制回答",
-    "helpful": "有帮助"
+    "helpful": "有帮助",
+    "streaming": "正在检索经典…",
+    "starterLabel": "从经典案例开始",
+    "followUpLabel": "继续追问",
+    "errorRetryHint": "可在下方修改问题后再次发送。",
+    "composerHint": "Enter 发送 · Shift+Enter 换行"
   },
   "citation": {
     "textSource": "经典文献来源",
@@ -54,13 +60,16 @@
     "relevance": "相关度",
     "ocrWarning": "此段落检测到可能的 OCR/来源伪影：",
     "citations": "引用来源",
-    "sources": "来源："
+    "sources": "来源：",
+    "recordedScore": "已记录来源 · 无实时相关度分数",
+    "scoreDisclaimer": "非置信概率"
   },
   "verification": {
     "informational": "知识性问题",
     "clinicalContext": "临床场景",
     "supported": "已验证引用来源",
-    "unsupported": "可能包含未支持的论述"
+    "unsupported": "可能包含未支持的论述",
+    "unavailable": "验证暂不可用"
   },
   "arena": {
     "title": "TCM 竞技场",
