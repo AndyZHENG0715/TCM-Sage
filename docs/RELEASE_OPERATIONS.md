@@ -27,6 +27,9 @@ Backend environment:
 | `TURSO_TIMEOUT_SECONDS` | Optional Turso HTTP timeout seconds (default `3`) |
 | `RELEASE_LEDGER_PATH` | Local SQLite admissions/rate limits (and Gemini only without Turso + durable flag) |
 | `RELEASE_LEDGER_DURABLE` | `1` only when the local SQLite path is on persistent storage (alternative to Turso) |
+| `BUDGET_ALERT_WEBHOOK_URL` | Optional. Personal Google Apps Script web-app `/exec` URL for owner low-budget email |
+| `BUDGET_ALERT_WEBHOOK_SECRET` | Optional. Shared secret (same value as Apps Script property `BUDGET_ALERT_WEBHOOK_SECRET`) |
+| `BUDGET_ALERT_THRESHOLD_USD_CENTS` | Optional. Default `500` (US$5). Alert when remaining <= this after a confirmed reservation |
 | `RELEASE_*` | Optional tighter count caps |
 | `ALLOWED_ORIGINS` | CORS allowlist |
 
@@ -38,6 +41,61 @@ Fixed IDs: retrieval `BAAI/bge-m3` + `BAAI/bge-reranker-v2-m3`; guest chat `open
 - Valid codes: when a durable Gemini backend is ready (`TURSO_DATABASE_URL`+`TURSO_AUTH_TOKEN`, or `RELEASE_LEDGER_DURABLE=1`), plus `GOOGLE_GRANT_CYCLE_ID`, `GOOGLE_BUDGET_USD_CENTS>0`, and `GOOGLE_API_KEY`, admit Gemini and atomically reserve a conservative nano-USD worst-case for classify+answer+verify (including thinking headroom). Reservations are never refunded.
 - If Gemini is not safely configured, the grant-cycle budget is exhausted, or Turso is unavailable/ambiguous, valid codes fall back to `openrouter/free` and consume the shared free-router call budget. Invalid codes still return 401.
 - Coded count ceilings ignore pure guest admissions. Shared `global_concurrent` still applies across guest and coded traffic.
+
+### Owner low-budget email (event-driven)
+
+After a **confirmed** Gemini reservation (Turso or durable SQLite), if remaining grant-cycle budget is **at or below US$5** (including a single reservation that jumps across the line), the API best-effort POSTs `{secret,subject,text}` to a **personal Google Apps Script** web app that sends mail with `MailApp` from your Google account. Delivery failures never block or fail inference; recoverable failures leave a durable claim so a later coded query can retry. One successful email per low episode: the Turso/SQLite `gemini_budget_alerts` row stays `sent` until remaining rises **above** the threshold again (typically after raising `GOOGLE_BUDGET_USD_CENTS`), which clears the row and re-arms the next crossing.
+
+Turso does **not** document a native app-table webhook→email product for this. Official surfaces cover SQL-over-HTTP, optional `/beta/listen` change streams (not on all Free/AWS plans), and CDC for self-hosted tursoDB — none send owner mail by themselves ([HTTP reference](https://docs.turso.tech/sdk/http/reference), [CDC](https://docs.turso.tech/tursodb/cdc)). This path is therefore in-process after reservation.
+
+No Resend account, custom domain, or SMTP setup is required. The owner inbox is **fixed in Apps Script Script Properties** (`BUDGET_ALERT_TO`); the API never chooses the recipient. The shared secret lives only in Script Properties and Render — never in git, Vercel, or chat. Apps Script cannot read HTTP headers, so the secret is in the JSON body; the Python client follows ContentService `302` with a bare GET and does **not** forward `Authorization` / `Cookie` or rewrite the secret onto the redirect URL. Success requires HTTP 200 and JSON `{"ok":true}`; `ok:false` / non-JSON / 5xx leave a retryable claim.
+
+**One-time personal Google account setup:**
+
+1. Sign into your personal Google account → [script.google.com](https://script.google.com) → **New project**.
+2. Replace the stub with the minimal `doPost` in [`src/budget_alert.py`](../src/budget_alert.py) (`APPS_SCRIPT_MAIL_WEBHOOK`), or paste:
+
+```javascript
+function doPost(e) {
+  var props = PropertiesService.getScriptProperties();
+  var expected = props.getProperty('BUDGET_ALERT_WEBHOOK_SECRET');
+  var owner = props.getProperty('BUDGET_ALERT_TO');
+  function json(obj) {
+    return ContentService
+      .createTextOutput(JSON.stringify(obj))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+  try {
+    if (!expected || !owner) {
+      return json({ok: false, error: 'misconfigured', retryable: false});
+    }
+    if (!e || !e.postData || !e.postData.contents) {
+      return json({ok: false, error: 'bad_request', retryable: false});
+    }
+    var body = JSON.parse(e.postData.contents);
+    if (!body || body.secret !== expected) {
+      return json({ok: false, error: 'unauthorized', retryable: false});
+    }
+    var subject = String(body.subject || 'TCM-Sage alert');
+    var text = String(body.text || '');
+    // Recipient is fixed server-side; ignore any body.to / body.from.
+    MailApp.sendEmail(owner, subject, text);
+    return json({ok: true});
+  } catch (err) {
+    return json({ok: false, error: 'send_failed', retryable: true});
+  }
+}
+```
+
+3. **Project Settings → Script properties** → add:
+   - `BUDGET_ALERT_TO` = your inbox (the only recipient; must be an address `MailApp` may send to from this account — typically that same Gmail).
+   - `BUDGET_ALERT_WEBHOOK_SECRET` = a long random string (password manager). Same value will go on Render.
+4. **Deploy → New deployment → Web app**:
+   - Execute as: **Me**
+   - Who has access: **Anyone** (Render has no Google login; auth is the shared secret in the JSON body)
+   - Deploy, approve the MailApp permission prompt once, copy the `/exec` URL.
+5. Set Render secrets only (never Vercel / git / chat): `BUDGET_ALERT_WEBHOOK_URL` = that `/exec` URL, `BUDGET_ALERT_WEBHOOK_SECRET` = the same Script property value. Optional: `BUDGET_ALERT_THRESHOLD_USD_CENTS=500`.
+6. Deploy a build that includes this alert hook. Until both secrets are present, alerts stay inactive; keep any external scheduled reminder as fallback until one real low-budget email arrives.
 
 ### Durability and shared billing
 

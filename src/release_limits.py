@@ -32,7 +32,10 @@ import secrets
 import sqlite3
 import time
 
+import budget_alert
 from turso_ledger import TursoGeminiLedger, TursoHttpClient, TursoLedgerError
+
+_BUDGET_ALERT_UNSET = object()
 
 
 class GateError(RuntimeError):
@@ -119,7 +122,8 @@ class ReleaseGate:
                  google_key_present=False, coded_provider="google",
                  coded_model="gemini-4-hydrogen", guest_provider="openrouter",
                  guest_model="openrouter/free", turso_ledger=None,
-                 turso_database_url="", turso_auth_token="", turso_timeout=3.0):
+                 turso_database_url="", turso_auth_token="", turso_timeout=3.0,
+                 budget_alert_runner=_BUDGET_ALERT_UNSET):
         self.ledger_path = Path(ledger_path)
         self.code_hash = code_hash.lower()
         self.enabled = enabled
@@ -137,6 +141,8 @@ class ReleaseGate:
         self.turso_database_url = str(turso_database_url or "").strip()
         self.turso_auth_token = str(turso_auth_token or "").strip()
         self.turso_timeout = float(turso_timeout)
+        # Override: unset → env; None → disabled; runner → injected (tests).
+        self._budget_alert_runner_override = budget_alert_runner
         self.limits = dict(self.DEFAULTS)
         for key, value in (limits or {}).items():
             if key not in self.DEFAULTS or type(value) is not int or value < 0:
@@ -256,6 +262,7 @@ class ReleaseGate:
                 "CREATE TABLE IF NOT EXISTS gemini_reservations ("
                 "lease TEXT PRIMARY KEY, grant_cycle TEXT NOT NULL, ts REAL NOT NULL, "
                 "reserved_nanos INTEGER NOT NULL, active INTEGER NOT NULL)")
+            connection.execute(budget_alert.SQLITE_ALERT_DDL)
             connection.execute("CREATE INDEX IF NOT EXISTS admissions_ts ON admissions(ts)")
             connection.execute("CREATE INDEX IF NOT EXISTS read_hits_ts ON read_hits(ts)")
             connection.execute(
@@ -303,8 +310,8 @@ class ReleaseGate:
             (self.grant_cycle_id,)).fetchone()[0]
         return spent + need_nanos <= self.budget_nanos
 
-    def _try_reserve_gemini_turso(self, *, lease_id: str, now: float, need_nanos: int) -> bool:
-        """Remote atomic reserve. False = exhausted/unavailable/ambiguous (fail closed)."""
+    def _try_reserve_gemini_turso(self, *, lease_id: str, now: float, need_nanos: int):
+        """Remote atomic reserve. (False, 0) = exhausted/unavailable/ambiguous (fail closed)."""
         try:
             result = self.turso_ledger.try_reserve(
                 lease_id=lease_id,
@@ -314,15 +321,58 @@ class ReleaseGate:
                 budget_nanos=self.budget_nanos,
             )
         except TursoLedgerError:
-            return False
-        return bool(result.reserved)
+            return False, 0
+        if not result.reserved:
+            return False, 0
+        return True, int(result.cycle_spent_nanos)
 
-    def _try_reserve_gemini_sqlite(self, db, *, lease_id: str, now: float, need_nanos: int) -> bool:
+    def _try_reserve_gemini_sqlite(self, db, *, lease_id: str, now: float, need_nanos: int):
         if not self._gemini_can_reserve_local(db, need_nanos):
-            return False
+            return False, 0
         db.execute("INSERT INTO gemini_reservations VALUES (?,?,?,?,1)",
                    (lease_id, self.grant_cycle_id, now, need_nanos))
-        return True
+        spent = db.execute(
+            "SELECT COALESCE(SUM(reserved_nanos), 0) FROM gemini_reservations WHERE grant_cycle=?",
+            (self.grant_cycle_id,)).fetchone()[0]
+        return True, int(spent)
+
+    def _budget_alert_runner_or_none(self):
+        if self._budget_alert_runner_override is not _BUDGET_ALERT_UNSET:
+            return self._budget_alert_runner_override
+        # Production gates (from_env) refresh from environment; unit tests stay quiet
+        # unless they inject a runner explicitly.
+        if self.refresh_enabled:
+            return budget_alert.runner_from_env()
+        return None
+
+    def _safe_low_budget_alert(self, *, spent_nanos: int, now: float) -> None:
+        """Best-effort owner email after a confirmed Gemini reservation. Never raises."""
+        try:
+            runner = self._budget_alert_runner_or_none()
+            if runner is None:
+                return
+            backend = self.durable_gemini_backend()
+            if backend == "turso" and self.turso_ledger is not None:
+                runner.maybe_notify(
+                    grant_cycle=self.grant_cycle_id,
+                    budget_nanos=self.budget_nanos,
+                    spent_nanos=spent_nanos,
+                    now=now,
+                    store=self.turso_ledger,
+                )
+                return
+            if backend == "sqlite":
+                with self._transaction() as db:
+                    store = budget_alert.SqliteBudgetAlertStore(db)
+                    runner.maybe_notify(
+                        grant_cycle=self.grant_cycle_id,
+                        budget_nanos=self.budget_nanos,
+                        spent_nanos=spent_nanos,
+                        now=now,
+                        store=store,
+                    )
+        except Exception:
+            return
 
     def _coded_limit_checks(self, db, *, ip, code, now, day_start, month_start):
         # Coded quotas ignore pure guest admissions so public free-router
@@ -402,31 +452,38 @@ class ReleaseGate:
                 return Admission(Lease(self, lease_id), self.guest_provider, self.guest_model, 0)
 
         lease_id = secrets.token_hex(24)
+        spent_nanos = 0
         if backend == "turso":
             # Keep the local SQLite lock off the network path. Re-check coded
             # ceilings after the remote reserve before inserting the admission.
             with self._transaction() as db:
                 self._coded_limit_checks(
                     db, ip=ip, code=code, now=now, day_start=day_start, month_start=month_start)
-            use_gemini = self._try_reserve_gemini_turso(
+            use_gemini, spent_nanos = self._try_reserve_gemini_turso(
                 lease_id=lease_id, now=now, need_nanos=reserve_nanos)
             with self._transaction() as db:
                 self._coded_limit_checks(
                     db, ip=ip, code=code, now=now, day_start=day_start, month_start=month_start)
-                return self._admit_coded(
+                admission = self._admit_coded(
                     db, lease_id=lease_id, now=now, ip=ip, code=code,
                     day_start=day_start, use_gemini=use_gemini, reserve_nanos=reserve_nanos)
+            if use_gemini:
+                self._safe_low_budget_alert(spent_nanos=spent_nanos, now=now)
+            return admission
 
         with self._transaction() as db:
             self._coded_limit_checks(
                 db, ip=ip, code=code, now=now, day_start=day_start, month_start=month_start)
             use_gemini = False
             if backend == "sqlite":
-                use_gemini = self._try_reserve_gemini_sqlite(
+                use_gemini, spent_nanos = self._try_reserve_gemini_sqlite(
                     db, lease_id=lease_id, now=now, need_nanos=reserve_nanos)
-            return self._admit_coded(
+            admission = self._admit_coded(
                 db, lease_id=lease_id, now=now, ip=ip, code=code,
                 day_start=day_start, use_gemini=use_gemini, reserve_nanos=reserve_nanos)
+        if use_gemini:
+            self._safe_low_budget_alert(spent_nanos=spent_nanos, now=now)
+        return admission
 
     def _release(self, lease_id):
         with self._transaction() as db:

@@ -28,6 +28,7 @@ class ReserveResult:
     reserved: bool
     reserved_nanos: int = 0
     idempotent: bool = False
+    cycle_spent_nanos: int = 0
 
 
 def normalize_turso_http_url(database_url: str) -> str:
@@ -169,7 +170,18 @@ class TursoGeminiLedger:
         "reserved_nanos INTEGER NOT NULL, active INTEGER NOT NULL)",
         "CREATE INDEX IF NOT EXISTS gemini_reservations_cycle "
         "ON gemini_reservations(grant_cycle)",
+        "CREATE TABLE IF NOT EXISTS gemini_budget_alerts ("
+        "grant_cycle TEXT NOT NULL, "
+        "threshold_nanos INTEGER NOT NULL, "
+        "budget_nanos INTEGER NOT NULL, "
+        "remaining_nanos INTEGER NOT NULL, "
+        "status TEXT NOT NULL, "
+        "claim_id TEXT, "
+        "updated_ts REAL NOT NULL, "
+        "PRIMARY KEY (grant_cycle, threshold_nanos))",
     )
+
+    STALE_CLAIM_SECONDS = 120.0
 
     def __init__(self, client: TursoHttpClient):
         self.client = client
@@ -207,6 +219,24 @@ class TursoGeminiLedger:
             raise TursoLedgerError("Turso idempotency row shape invalid")
         return str(_cell_value(row[0])), int(_cell_value(row[1]))
 
+    def cycle_spent_nanos(self, grant_cycle: str) -> int:
+        if not grant_cycle:
+            raise TursoLedgerError("grant cycle required")
+        self._ensure_schema()
+        payload = self.client.pipeline([
+            self.client.execute(
+                "SELECT COALESCE(SUM(reserved_nanos), 0) FROM gemini_reservations "
+                "WHERE grant_cycle=?",
+                (grant_cycle,)),
+            self.client.close(),
+        ])
+        result = self.client.require_ok(payload["results"][0], label="cycle spent")
+        self.client.require_ok(payload["results"][1], label="close")
+        rows = result.get("rows") or []
+        if not rows or not isinstance(rows[0], list) or not rows[0]:
+            raise TursoLedgerError("Turso cycle spent row missing")
+        return int(_cell_value(rows[0][0]) or 0)
+
     def try_reserve(self, *, lease_id: str, grant_cycle: str, ts: float,
                     need_nanos: int, budget_nanos: int) -> ReserveResult:
         if need_nanos <= 0 or budget_nanos <= 0 or not grant_cycle or not lease_id:
@@ -217,11 +247,14 @@ class TursoGeminiLedger:
         if existing is not None:
             cycle, nanos = existing
             if cycle == grant_cycle and nanos == need_nanos:
-                return ReserveResult(True, need_nanos, idempotent=True)
+                spent = self.cycle_spent_nanos(grant_cycle)
+                return ReserveResult(True, need_nanos, idempotent=True, cycle_spent_nanos=spent)
             raise TursoLedgerError("Turso reservation lease conflict")
 
         # One pipeline connection: BEGIN IMMEDIATE + conditional INSERT + COMMIT.
         # INSERT...SELECT only writes when current cycle spend + need <= budget.
+        # SELECT spent in the same transaction after insert so callers can detect
+        # threshold crossings (including jumps) without a racey second round-trip.
         requests = [
             self.client.execute("BEGIN IMMEDIATE"),
             self.client.execute(
@@ -233,6 +266,10 @@ class TursoGeminiLedger:
                 (lease_id, grant_cycle, float(ts), int(need_nanos),
                  grant_cycle, int(need_nanos), int(budget_nanos)),
             ),
+            self.client.execute(
+                "SELECT COALESCE(SUM(reserved_nanos), 0) FROM gemini_reservations "
+                "WHERE grant_cycle=?",
+                (grant_cycle,)),
             self.client.execute("COMMIT"),
             self.client.close(),
         ]
@@ -244,14 +281,108 @@ class TursoGeminiLedger:
 
         self.client.require_ok(payload["results"][0], label="begin")
         insert = self.client.require_ok(payload["results"][1], label="conditional insert")
-        self.client.require_ok(payload["results"][2], label="commit")
-        self.client.require_ok(payload["results"][3], label="close")
+        spent_result = self.client.require_ok(payload["results"][2], label="cycle spent")
+        self.client.require_ok(payload["results"][3], label="commit")
+        self.client.require_ok(payload["results"][4], label="close")
         affected = int(insert.get("affected_row_count") or 0)
+        spent_rows = spent_result.get("rows") or []
+        spent = 0
+        if spent_rows and isinstance(spent_rows[0], list) and spent_rows[0]:
+            spent = int(_cell_value(spent_rows[0][0]) or 0)
         if affected == 1:
-            return ReserveResult(True, need_nanos, idempotent=False)
+            return ReserveResult(True, need_nanos, idempotent=False, cycle_spent_nanos=spent)
         if affected == 0:
-            return ReserveResult(False, 0, idempotent=False)
+            return ReserveResult(False, 0, idempotent=False, cycle_spent_nanos=spent)
         raise TursoLedgerError("Turso reservation affected_row_count ambiguous")
+
+    def clear_budget_alert_if_rearmed(self, *, grant_cycle: str, threshold_nanos: int) -> None:
+        self._ensure_schema()
+        payload = self.client.pipeline([
+            self.client.execute(
+                "DELETE FROM gemini_budget_alerts WHERE grant_cycle=? AND threshold_nanos=?",
+                (grant_cycle, int(threshold_nanos))),
+            self.client.close(),
+        ])
+        self.client.require_ok(payload["results"][0], label="clear alert")
+        self.client.require_ok(payload["results"][1], label="close")
+
+    def try_claim_budget_alert(self, *, grant_cycle: str, threshold_nanos: int,
+                               budget_nanos: int, remaining_nanos: int, now: float,
+                               claim_id: str,
+                               stale_after: float = STALE_CLAIM_SECONDS) -> bool:
+        """Atomically claim the low-budget alert for this cycle/threshold.
+
+        Returns True only when this claim_id owns a 'sending' row and should deliver.
+        """
+        if not grant_cycle or not claim_id or threshold_nanos <= 0:
+            raise TursoLedgerError("invalid budget alert claim")
+        self._ensure_schema()
+        stale_before = float(now) - float(stale_after)
+        requests = [
+            self.client.execute("BEGIN IMMEDIATE"),
+            self.client.execute(
+                "INSERT OR IGNORE INTO gemini_budget_alerts "
+                "(grant_cycle, threshold_nanos, budget_nanos, remaining_nanos, "
+                "status, claim_id, updated_ts) VALUES (?, ?, ?, ?, 'pending', NULL, ?)",
+                (grant_cycle, int(threshold_nanos), int(budget_nanos),
+                 int(remaining_nanos), float(now)),
+            ),
+            self.client.execute(
+                "UPDATE gemini_budget_alerts "
+                "SET status='sending', claim_id=?, budget_nanos=?, remaining_nanos=?, "
+                "updated_ts=? WHERE grant_cycle=? AND threshold_nanos=? AND ("
+                "status IN ('pending', 'failed') OR "
+                "(status='sending' AND updated_ts < ?))",
+                (claim_id, int(budget_nanos), int(remaining_nanos), float(now),
+                 grant_cycle, int(threshold_nanos), stale_before),
+            ),
+            self.client.execute(
+                "SELECT status, claim_id FROM gemini_budget_alerts "
+                "WHERE grant_cycle=? AND threshold_nanos=?",
+                (grant_cycle, int(threshold_nanos)),
+            ),
+            self.client.execute("COMMIT"),
+            self.client.close(),
+        ]
+        payload = self.client.pipeline(requests)
+        self.client.require_ok(payload["results"][0], label="alert begin")
+        self.client.require_ok(payload["results"][1], label="alert insert")
+        self.client.require_ok(payload["results"][2], label="alert claim update")
+        select = self.client.require_ok(payload["results"][3], label="alert claim select")
+        self.client.require_ok(payload["results"][4], label="alert commit")
+        self.client.require_ok(payload["results"][5], label="close")
+        rows = select.get("rows") or []
+        if not rows or not isinstance(rows[0], list) or len(rows[0]) < 2:
+            return False
+        status = str(_cell_value(rows[0][0]) or "")
+        owned = str(_cell_value(rows[0][1]) or "")
+        return status == "sending" and owned == claim_id
+
+    def mark_budget_alert_sent(self, *, grant_cycle: str, threshold_nanos: int,
+                               claim_id: str, now: float) -> None:
+        self._ensure_schema()
+        payload = self.client.pipeline([
+            self.client.execute(
+                "UPDATE gemini_budget_alerts SET status='sent', updated_ts=? "
+                "WHERE grant_cycle=? AND threshold_nanos=? AND claim_id=?",
+                (float(now), grant_cycle, int(threshold_nanos), claim_id)),
+            self.client.close(),
+        ])
+        self.client.require_ok(payload["results"][0], label="alert sent")
+        self.client.require_ok(payload["results"][1], label="close")
+
+    def mark_budget_alert_failed(self, *, grant_cycle: str, threshold_nanos: int,
+                                 claim_id: str, now: float) -> None:
+        self._ensure_schema()
+        payload = self.client.pipeline([
+            self.client.execute(
+                "UPDATE gemini_budget_alerts SET status='failed', claim_id=NULL, updated_ts=? "
+                "WHERE grant_cycle=? AND threshold_nanos=? AND claim_id=?",
+                (float(now), grant_cycle, int(threshold_nanos), claim_id)),
+            self.client.close(),
+        ])
+        self.client.require_ok(payload["results"][0], label="alert failed")
+        self.client.require_ok(payload["results"][1], label="close")
 
     def mark_inactive(self, lease_id: str) -> None:
         """Best-effort concurrency bookkeeping; spend is never refunded."""
@@ -270,6 +401,31 @@ class TursoGeminiLedger:
         except TursoLedgerError:
             # Release must not reopen spend; ignore remote release failures.
             return
+
+    # Adapter surface used by BudgetAlertRunner (same names as SqliteBudgetAlertStore).
+    def clear_if_rearmed(self, *, grant_cycle: str, threshold_nanos: int) -> None:
+        self.clear_budget_alert_if_rearmed(
+            grant_cycle=grant_cycle, threshold_nanos=threshold_nanos)
+
+    def try_claim(self, *, grant_cycle: str, threshold_nanos: int, budget_nanos: int,
+                  remaining_nanos: int, now: float, claim_id: str,
+                  stale_after: float = STALE_CLAIM_SECONDS) -> bool:
+        return self.try_claim_budget_alert(
+            grant_cycle=grant_cycle, threshold_nanos=threshold_nanos,
+            budget_nanos=budget_nanos, remaining_nanos=remaining_nanos,
+            now=now, claim_id=claim_id, stale_after=stale_after)
+
+    def mark_sent(self, *, grant_cycle: str, threshold_nanos: int, claim_id: str,
+                  now: float) -> None:
+        self.mark_budget_alert_sent(
+            grant_cycle=grant_cycle, threshold_nanos=threshold_nanos,
+            claim_id=claim_id, now=now)
+
+    def mark_failed(self, *, grant_cycle: str, threshold_nanos: int, claim_id: str,
+                    now: float) -> None:
+        self.mark_budget_alert_failed(
+            grant_cycle=grant_cycle, threshold_nanos=threshold_nanos,
+            claim_id=claim_id, now=now)
 
 
 class InMemoryTursoTransport:
