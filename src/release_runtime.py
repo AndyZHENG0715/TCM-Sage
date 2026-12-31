@@ -86,11 +86,26 @@ def collection():
 
 @lru_cache(maxsize=1)
 def retrieval_client():
-    from siliconflow_retrieval import FreeRetrievalClient
-    key = os.getenv("SILICONFLOW_API_KEY", "")
-    if not key:
-        raise RuntimeFailure("Live research is unavailable; use a recorded example.")
-    return FreeRetrievalClient(key)
+    """RETRIEVAL_PROVIDER selects the embedding/rerank backend.
+
+    Default "workers-ai" (Cloudflare bge-m3 + bge-reranker-base);
+    "siliconflow" keeps the previous provider for one-env rollback.
+    Both expose embed()/rerank() with identical shapes at 1024 dims.
+    """
+    provider = os.getenv("RETRIEVAL_PROVIDER", "workers-ai").strip().lower()
+    if provider == "workers-ai":
+        from workers_ai_retrieval import WorkersAIClient
+        try:
+            return WorkersAIClient.from_env()
+        except ValueError:
+            raise RuntimeFailure("Live research is unavailable; use a recorded example.") from None
+    if provider == "siliconflow":
+        from siliconflow_retrieval import FreeRetrievalClient
+        key = os.getenv("SILICONFLOW_API_KEY", "")
+        if not key:
+            raise RuntimeFailure("Live research is unavailable; use a recorded example.")
+        return FreeRetrievalClient(key)
+    raise RuntimeFailure("Live research is unavailable; use a recorded example.")
 
 
 def _clause_number(text):
